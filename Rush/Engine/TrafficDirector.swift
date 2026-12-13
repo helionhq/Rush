@@ -840,7 +840,9 @@ final class TrafficDirector {
 
                 // Separate the rearmost car (closest to player) gently backward and the frontmost car slightly forward
                 if let rearIdx = clusterIndices.max(by: { cars[$0].posZ < cars[$1].posZ }) {
-                    cars[rearIdx].speedMPS = max(18.0, cars[rearIdx].speedMPS - 9.0 * dt)
+                    if cars[rearIdx].speedMPS > 18.0 {
+                        cars[rearIdx].speedMPS = max(18.0, cars[rearIdx].speedMPS - 9.0 * dt)
+                    }
                     cars[rearIdx].isBraking = true
                 }
                 if let frontIdx = clusterIndices.min(by: { cars[$0].posZ < cars[$1].posZ }),

@@ -675,8 +675,8 @@ _E1, _E2 = np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
 
 
 def add_liner(b, cx, cy, cz, radius, depth, is_left, segs=32, t=0.006, th=1.85):
-    """Dark recessed wheelhouse as thin *closed* shells (drum + inboard back wall), so it reads
-    correctly from both sides even with back-face culling."""
+    """Dark recessed wheelhouse as thin *closed* shells (drum + inboard back wall), capped at both
+    angular ends of the partial [-th, +th] sweep so it stays watertight and open at the bottom."""
     C = np.array([cx, cy, cz])
     ax = np.array([-1.0 if is_left else 1.0, 0.0, 0.0])
     hd, R = 0.5 * depth, radius
@@ -684,6 +684,13 @@ def add_liner(b, cx, cy, cz, radius, depth, is_left, segs=32, t=0.006, th=1.85):
     wall = [(-hd - 0.0005, R), (-hd - 0.0005, 0.0), (-hd - t, 0.0), (-hd - t, R), (-hd - 0.0005, R)]
     for prof in (drum, wall):
         b._revolve("trim", "trim", C, ax, prof, segs, theta0=-th, theta1=th, e1=_E1, e2=_E2)
+        corners = prof[:-1]
+        for angle, sign in ((-th, -1.0), (th, 1.0)):
+            rad = math.cos(angle) * _E1 + math.sin(angle) * _E2
+            tang = (-math.sin(angle) * _E1 + math.cos(angle) * _E2) * sign
+            pts = [C + a * ax + r * rad for a, r in corners]
+            b._add_oriented("trim", "trim", pts[0], pts[1], pts[2], tang)
+            b._add_oriented("trim", "trim", pts[0], pts[2], pts[3], tang)
 
 
 def build_wheels(b, body: Body):

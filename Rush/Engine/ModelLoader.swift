@@ -22,7 +22,10 @@ final class LoadedVehicleRig {
     let bodyTiltNode: SCNNode
     let frontLeftSteerNode: SCNNode?
     let frontRightSteerNode: SCNNode?
-    let wheelSpinNodes: [SCNNode]
+    let frontWheelSpinNodes: [SCNNode]
+    let rearWheelSpinNodes: [SCNNode]
+    let frontWheelRadius: Float?
+    let rearWheelRadius: Float?
     let brakeLightMaterials: [SCNMaterial]
     let paintMaterials: [SCNMaterial]
     let exhaustFlameNodes: [SCNNode]
@@ -46,7 +49,10 @@ final class LoadedVehicleRig {
         bodyTiltNode: SCNNode,
         frontLeftSteerNode: SCNNode?,
         frontRightSteerNode: SCNNode?,
-        wheelSpinNodes: [SCNNode],
+        frontWheelSpinNodes: [SCNNode],
+        rearWheelSpinNodes: [SCNNode],
+        frontWheelRadius: Float?,
+        rearWheelRadius: Float?,
         brakeLightMaterials: [SCNMaterial],
         paintMaterials: [SCNMaterial],
         exhaustFlameNodes: [SCNNode],
@@ -61,7 +67,10 @@ final class LoadedVehicleRig {
         self.bodyTiltNode = bodyTiltNode
         self.frontLeftSteerNode = frontLeftSteerNode
         self.frontRightSteerNode = frontRightSteerNode
-        self.wheelSpinNodes = wheelSpinNodes
+        self.frontWheelSpinNodes = frontWheelSpinNodes
+        self.rearWheelSpinNodes = rearWheelSpinNodes
+        self.frontWheelRadius = frontWheelRadius
+        self.rearWheelRadius = rearWheelRadius
         self.brakeLightMaterials = brakeLightMaterials
         self.paintMaterials = paintMaterials
         self.exhaustFlameNodes = exhaustFlameNodes
@@ -126,8 +135,15 @@ final class LoadedVehicleRig {
     }
 
     func updateWheels(spinRad: Float, frontSteerRad: Float) {
-        for wheel in wheelSpinNodes {
-            wheel.eulerAngles.x = -spinRad
+        updateWheels(frontSpinRad: spinRad, rearSpinRad: spinRad, frontSteerRad: frontSteerRad)
+    }
+
+    func updateWheels(frontSpinRad: Float, rearSpinRad: Float, frontSteerRad: Float) {
+        for wheel in frontWheelSpinNodes {
+            wheel.eulerAngles.x = -frontSpinRad
+        }
+        for wheel in rearWheelSpinNodes {
+            wheel.eulerAngles.x = -rearSpinRad
         }
         frontLeftSteerNode?.eulerAngles.y = frontSteerRad
         frontRightSteerNode?.eulerAngles.y = frontSteerRad
@@ -149,9 +165,10 @@ final class LoadedVehicleRig {
 final class ModelLoader {
     static let shared = ModelLoader()
 
-    private let cacheLock = NSLock()
+    private let cacheCondition = NSCondition()
     private var metadataMap: [String: VehicleModelMeta] = [:]
     private var templateCache: [String: SCNNode] = [:]
+    private var loadingModels: Set<String> = []
     private var hasPreloaded = false
 
     private init() {
@@ -169,10 +186,10 @@ final class ModelLoader {
 
     /// Preloads all 7 OBJ/MTL templates off the critical frame path so mid-run spawns NEVER stall!
     func preloadAllTemplates() {
-        cacheLock.lock()
+        cacheCondition.lock()
         let already = hasPreloaded
         hasPreloaded = true
-        cacheLock.unlock()
+        cacheCondition.unlock()
         guard !already else { return }
 
         let allNames = [
@@ -206,7 +223,8 @@ final class ModelLoader {
         bodyTiltNode.addChildNode(clonedContent)
 
         let meta = metadataMap[modelName]
-        var wheelSpinNodes: [SCNNode] = []
+        var frontWheelSpinNodes: [SCNNode] = []
+        var rearWheelSpinNodes: [SCNNode] = []
         var frontLeftSteer: SCNNode?
         var frontRightSteer: SCNNode?
         var brakeMats: [SCNMaterial] = []
@@ -299,9 +317,15 @@ final class ModelLoader {
             }
 
             hubNode.addChildNode(spinPivot)
-            if wName == "wheel_fl" { frontLeftSteer = hubNode }
-            if wName == "wheel_fr" { frontRightSteer = hubNode }
-            wheelSpinNodes.append(spinPivot)
+            if wName == "wheel_fl" {
+                frontLeftSteer = hubNode
+                frontWheelSpinNodes.append(spinPivot)
+            } else if wName == "wheel_fr" {
+                frontRightSteer = hubNode
+                frontWheelSpinNodes.append(spinPivot)
+            } else {
+                rearWheelSpinNodes.append(spinPivot)
+            }
         }
 
         // Exhaust flame cones on player cars (blue-white jet afterburner on Megacar!)
@@ -369,13 +393,19 @@ final class ModelLoader {
             cockpit = rig
         }
 
+        let frontRadius = meta?.wheels["wheel_fl"]?.radius ?? meta?.wheels["wheel_fr"]?.radius
+        let rearRadius = meta?.wheels["wheel_rl"]?.radius ?? meta?.wheels["wheel_rr"]?.radius
+
         return LoadedVehicleRig(
             modelName: modelName,
             rootNode: rootNode,
             bodyTiltNode: bodyTiltNode,
             frontLeftSteerNode: frontLeftSteer,
             frontRightSteerNode: frontRightSteer,
-            wheelSpinNodes: wheelSpinNodes,
+            frontWheelSpinNodes: frontWheelSpinNodes,
+            rearWheelSpinNodes: rearWheelSpinNodes,
+            frontWheelRadius: frontRadius,
+            rearWheelRadius: rearRadius,
             brakeLightMaterials: brakeMats,
             paintMaterials: paintMats,
             exhaustFlameNodes: flameNodes,
@@ -388,12 +418,20 @@ final class ModelLoader {
     }
 
     private func loadTemplateNode(named modelName: String) -> SCNNode {
-        cacheLock.lock()
-        if let cached = templateCache[modelName] {
-            cacheLock.unlock()
-            return cached
+        cacheCondition.lock()
+        while true {
+            if let cached = templateCache[modelName] {
+                cacheCondition.unlock()
+                return cached
+            }
+            if !loadingModels.contains(modelName) {
+                loadingModels.insert(modelName)
+                cacheCondition.unlock()
+                break
+            }
+            // Another thread is already parsing this exact OBJ; wait for it instead of duplicating work!
+            cacheCondition.wait()
         }
-        cacheLock.unlock()
 
         let url = Bundle.main.url(forResource: modelName, withExtension: "obj", subdirectory: "Models")
             ?? Bundle.main.url(forResource: modelName, withExtension: "obj")
@@ -423,9 +461,11 @@ final class ModelLoader {
             built = fallback
         }
 
-        cacheLock.lock()
+        cacheCondition.lock()
         templateCache[modelName] = built
-        cacheLock.unlock()
+        loadingModels.remove(modelName)
+        cacheCondition.broadcast()
+        cacheCondition.unlock()
         return built
     }
 

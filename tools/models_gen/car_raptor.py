@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from .mesh_utils import CarMeshBuilder
-from .sculpt_utils import (EndFace, Surface, add_face_bar, add_prism, emit_skin, exhaust_tip,
+from .sculpt_utils import (EndFace, Surface, _tri, add_face_bar, add_prism, emit_skin, exhaust_tip,
                            frame_loop, light_bar, mirror_poly, rect, rounded, smoothstep,
                            surface_strip)
 
@@ -281,10 +281,17 @@ def stations() -> list[float]:
         arch += [cz - RA_W - 0.010, cz + RA_W + 0.010]
     for sg in (-1.0, 1.0):                                       # rear tub ends
         arch += [Z_REAR + sg * (RA_W + 0.035)]
-    fixed = []
+
+    # Always preserve authored transition stations (Z_CAB_BACK / Z_CAB_STEP / Z_BED_FRONT / tailgate steps)
+    must_keep = sorted(set(round(float(z), 5) for z in (
+        Z_FACE_F, Z_CAB_BACK, Z_CAB_STEP, Z_BED_FRONT, Z_BED_END, Z_TG_IN, Z_FACE_R
+    )))
+    fixed = list(must_keep)
     for z in sorted(set(round(float(z), 5) for z in FEATURE_Z + arch)):
-        if not fixed or z - fixed[-1] > 0.006:
-            fixed.append(z)
+        if any(abs(z - mk) <= 0.006 for mk in fixed):
+            continue
+        fixed.append(z)
+    fixed.sort()
 
     def in_arch(z):
         return any(abs(z - cz) < RA_W + 0.06 for cz in (Z_FRONT, Z_REAR))
@@ -343,10 +350,58 @@ def mat_at(z: float, s: float):
     return PAINT
 
 
+REAR_WIN_GLASS = rounded(rect(-0.60, 1.56, 0.60, 1.92), iters=2)
+REAR_WIN_FRAME = rounded(rect(-0.635, 1.53, 0.635, 1.95), iters=2)
+
+
+def _emit_cab_back_wall(b: CarMeshBuilder, r_back: np.ndarray, r_step: np.ndarray):
+    """Painted cab-back bulkhead between Z_CAB_BACK and Z_CAB_STEP with a true rear-window opening."""
+    outer = list(r_step[J_TOP:J_BELT - 1:-1]) + list(r_back[J_BELT:J_TOP + 1])
+    y_belt = float(r_step[J_BELT, 1])
+    y_roof = float(r_back[J_TOP, 1])
+
+    def wall_z(y: float) -> float:
+        t = min(max((y_roof - y) / max(y_roof - y_belt, 1e-6), 0.0), 1.0)
+        return Z_CAB_BACK + (Z_CAB_STEP - Z_CAB_BACK) * t
+
+    right_win = [(float(x), float(y)) for x, y in REAR_WIN_GLASS if x > 1e-4]
+    inner_xy = [(0.0, 1.56)] + right_win + [(0.0, 1.92)]
+    inner = [np.array([x, y, wall_z(y)], dtype=float) for x, y in inner_xy]
+
+    cy = 1.74
+    ang_o = [math.atan2(p[1] - cy, p[0]) for p in outer]
+    ang_i = [math.atan2(p[1] - cy, p[0]) for p in inner]
+
+    def emit_pos_z(p0, p1, p2):
+        n = np.cross(p1 - p0, p2 - p0)
+        if n[2] < 0.0:
+            p1, p2 = p2, p1
+        _tri(b, "body", "paint", p0, p1, p2)
+
+    io, ii = 0, 0
+    no, ni = len(outer) - 1, len(inner) - 1
+    while io < no or ii < ni:
+        if ii == ni or (io < no and ang_o[io + 1] <= ang_i[ii + 1]):
+            emit_pos_z(outer[io], outer[io + 1], inner[ii])
+            io += 1
+        else:
+            emit_pos_z(outer[io], inner[ii + 1], inner[ii])
+            ii += 1
+
+
 def build_body(b: CarMeshBuilder) -> Surface:
     zs = np.array(stations())
     R = np.stack([ring(z) for z in zs])
-    emit_skin(b, zs, R, mat_at)
+    # Emit the full loft, replacing the cab-back upper panel (Z_CAB_BACK -> Z_CAB_STEP, j >= J_BELT)
+    # with an explicitly cutout painted wall so the rear window opens directly into the cabin.
+    for i in range(len(zs) - 1):
+        z0, z1 = zs[i], zs[i + 1]
+        is_cab_back = (abs(z0 - Z_CAB_BACK) < 1e-5 and abs(z1 - Z_CAB_STEP) < 1e-5)
+        if is_cab_back:
+            emit_skin(b, zs[i:i + 2], R[i:i + 2, :J_BELT + 1], mat_at)
+            _emit_cab_back_wall(b, R[i], R[i + 1])
+        else:
+            emit_skin(b, zs[i:i + 2], R[i:i + 2], mat_at)
     return Surface(zs, R)
 
 
@@ -526,6 +581,8 @@ def build_front_fascia(b: CarMeshBuilder):
     face.add(GRILLE_POLY, depth=-0.075, gm=GRILLE)
     face.add(head, depth=-0.030, gm=TRIM)
     face.emit(b)
+    # Close the lower-corner J_FLOOR_E -> J_WALL -> J_ROCK_IN triangle skipped by EndFace's outline
+    _tri(b, "trim", "trim", rn[J_FLOOR_E], rn[J_WALL], rn[J_ROCK_IN])
 
     # Gloss-black bezels
     frame_loop(b, face, GRILLE_POLY, "trim", "trim", w_in=0.006, w_out=0.030, proud=0.018, embed=0.02, mirror=False)
@@ -680,7 +737,7 @@ def build_side_details(b: CarMeshBuilder, surf: Surface):
     # Chunky squared truck mirrors on dual-arm stalks
     hc = np.array([1.095, 1.605, -0.80])
     b.add_box("trim", "carbon", tuple(hc), (0.13, 0.25, 0.10), chamfer=0.022, mirror_x=True)
-    box12(b, "taillights", "taillight", tuple(hc + [0.064, -0.08, -0.01]), (0.006, 0.05, 0.05))   # side marker
+    b.add_box("taillights", "taillight", tuple(hc + [0.064, -0.08, -0.01]), (0.006, 0.05, 0.05), mirror_x=True)
     b.add_box("trim", "chrome", tuple(hc + [0.0, 0.0, 0.050]), (0.104, 0.215, 0.006), chamfer=0.002, mirror_x=True)
     sail = np.array([1.00, 1.47, -0.90])
     b.add_box("trim", "trim", tuple(sail), (0.06, 0.06, 0.12), chamfer=0.012, mirror_x=True)
@@ -714,16 +771,19 @@ def build_roof_details(b: CarMeshBuilder, surf: Surface):
     for x in (-0.52, 0.52):
         yb = surf.deck_y(zc, abs(x), j0=J_BELT)
         box12(b, "trim", "carbon", (x, 0.5 * (yb + yc), zc + 0.01), (0.05, yc - yb + 0.02, 0.06))
-    # cab back: high-mount stop lamp + rear glass with sliding-window split
+    # cab back: high-mount stop lamp + rear glass with hollow perimeter trim ring & sliding-window split
     yt = F_TOP(Z_CAB_BACK) - 0.040
     light_bar(b, "brake_lights", "brake_light", 0.18, yt, Z_CAB_STEP + 0.006, 0.024, 0.014, n=9)
-    glass = rounded(rect(-0.60, 1.56, 0.60, 1.92), iters=2)
     zg = 0.5 * (Z_CAB_BACK + Z_CAB_STEP)
-    b.add_loft("glass", "glass", [[(x, y, zg - 0.004) for x, y in glass], [(x, y, zg + 0.008) for x, y in glass]],
+    b.add_loft("glass", "glass",
+               [[(x, y, zg - 0.003) for x, y in REAR_WIN_GLASS], [(x, y, zg + 0.006) for x, y in REAR_WIN_GLASS]],
                closed_u=True, cap_start=True, cap_end=True)
-    frame = rounded(rect(-0.635, 1.53, 0.635, 1.95), iters=2)
-    b.add_loft("trim", "trim", [[(x, y, zg - 0.003) for x, y in frame], [(x, y, zg + 0.005) for x, y in frame]],
-               closed_u=True, cap_start=True, cap_end=True)
+    ring_sections = [
+        [(xi, yi, zg - 0.004), (xo, yo, zg - 0.004), (xo, yo, zg + 0.009), (xi, yi, zg + 0.009)]
+        for (xi, yi), (xo, yo) in zip(REAR_WIN_GLASS, REAR_WIN_FRAME)
+    ]
+    ring_sections.append(ring_sections[0])
+    b.add_loft("trim", "trim", ring_sections, closed_u=True)
     for x in (-0.20, 0.20):
         b.add_box("trim", "trim", (x, 1.74, zg + 0.010), (0.022, 0.36, 0.008))
 
@@ -865,6 +925,8 @@ def build_rear_fascia(b: CarMeshBuilder):
     face.add(rect(0.875, 0.90, 1.30, 1.385), depth=-0.006, gm=TRIM)                # lamp housings
     face.add(rect(0.89, 0.93, 1.30, 1.33), depth=0.012, gm=BRAKE)                 # smoked brake lens
     face.emit(b)
+    # Close the lower-corner J_FLOOR_E -> J_WALL -> J_ROCK_IN triangle skipped by EndFace's outline
+    _tri(b, "trim", "trim", rt[J_FLOOR_E], rt[J_ROCK_IN], rt[J_WALL])
     frame_loop(b, face, rounded(rect(-0.625, 1.015, 0.625, 1.245), iters=1), "trim", "trim",
                w_in=0.004, w_out=0.012, proud=0.004, embed=0.016, mirror=False)
 

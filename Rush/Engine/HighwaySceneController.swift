@@ -141,6 +141,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     private var slowMoFactor: Float = 1.0
     private var hudSyncAccumulator: TimeInterval = 0.0
     private var overpassEchoBlend: Float = 0.0
+    private var playerFrontWheelSpinRad: Float = 0.0
+    private var playerRearWheelSpinRad: Float = 0.0
 
     // Cached procedural realistic textures (generated once!)
     private lazy var asphaltTexture: UIImage = Self.makeAsphaltTexture()
@@ -846,6 +848,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         gameOverDelayTimer = 0
         seatGOffsetZ = 0
         overpassEchoBlend = 0
+        playerFrontWheelSpinRad = 0
+        playerRearWheelSpinRad = 0
 
         snapCameraToPreset(config.cameraPreset)
 
@@ -1107,6 +1111,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             gameOverDelayTimer -= rawDt
             if gameOverDelayTimer <= 0 && !isGameOverShown {
                 presentGameOverOverlay()
+                return
             }
         } else {
             dt = rawDt
@@ -1308,7 +1313,17 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             rig.rootNode.eulerAngles.y = isCockpit ? physics.visualYawRad * 0.35 : physics.visualYawRad
             rig.bodyTiltNode.eulerAngles.z = isCockpit ? physics.bodyRollRad * 0.45 : physics.bodyRollRad
             rig.bodyTiltNode.eulerAngles.x = isCockpit ? physics.bodyPitchRad * 0.55 : physics.bodyPitchRad
-            rig.updateWheels(spinRad: physics.wheelSpinRad, frontSteerRad: physics.frontWheelSteerRad)
+            let frontR = max(rig.frontWheelRadius ?? physics.car.wheelRadius, 0.25)
+            let rearR = max(rig.rearWheelRadius ?? physics.car.wheelRadius, 0.25)
+            playerFrontWheelSpinRad += (physics.speedMPS / frontR) * dt
+            playerRearWheelSpinRad += (physics.speedMPS / rearR) * dt
+            if playerFrontWheelSpinRad > Float.pi * 200 { playerFrontWheelSpinRad -= Float.pi * 200 }
+            if playerRearWheelSpinRad > Float.pi * 200 { playerRearWheelSpinRad -= Float.pi * 200 }
+            rig.updateWheels(
+                frontSpinRad: playerFrontWheelSpinRad,
+                rearSpinRad: playerRearWheelSpinRad,
+                frontSteerRad: physics.frontWheelSteerRad
+            )
             rig.setBrakeLights(active: physics.isBraking)
             rig.setExhaustFlames(intensity: physics.exhaustFlameIntensity)
 
@@ -1604,10 +1619,9 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             if self.hud.isRedline != redline { self.hud.isRedline = redline }
             if self.hud.isBraking != braking { self.hud.isBraking = braking }
             if self.hud.isBoostSurge != surge { self.hud.isBoostSurge = surge }
-            if abs(self.hud.damageFlashAlpha - dmgAlpha) > 0.015 { self.hud.damageFlashAlpha = dmgAlpha }
-            if abs(self.hud.speedLineIntensity - speedLines) > 0.015 { self.hud.speedLineIntensity = speedLines }
-
             if !freezeFinalStats {
+                if abs(self.hud.damageFlashAlpha - dmgAlpha) > 0.015 { self.hud.damageFlashAlpha = dmgAlpha }
+                if abs(self.hud.speedLineIntensity - speedLines) > 0.015 { self.hud.speedLineIntensity = speedLines }
                 if self.hud.score != scoreVal { self.hud.score = scoreVal }
                 if abs(self.hud.distanceKm - distKm) > 0.009 { self.hud.distanceKm = distKm }
                 if self.hud.topSpeedKmh != topSpd { self.hud.topSpeedKmh = topSpd }
