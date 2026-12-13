@@ -395,7 +395,7 @@ class CarMeshBuilder:
         self.add_tube_ring(group, "rotor", rc, ax, rim_r * 0.80, rim_r * 0.36, width * 0.11, segs=16 if is_traffic else 40)
         self.add_cylinder(group, "rotor", rc, C + ax * hw * 0.18, rim_r * 0.40, rim_r * 0.36, segs=12 if is_traffic else 24)
 
-        # --- stationary caliper (own group, does not spin) ---
+        # --- stationary per-wheel caliper (steers with front hub, never spins with rotor) ---
         side_z = 1.0 if caliper_color_side >= 0 else -1.0
         thc, span = side_z * math.radians(55.0), math.radians(38.0)
         r_in, r_out = rim_r * 0.60, rim_r * 0.89
@@ -406,7 +406,8 @@ class CarMeshBuilder:
         for th in np.linspace(thc - span / 2, thc + span / 2, 4 if is_traffic else 7):
             rad = math.cos(th) * _E1 + math.sin(th) * _E2
             rings.append([C + ax * a + rad * r for a, r in sec])
-        self.add_loft("calipers", "caliper", rings, closed_u=True, cap_start=True, cap_end=True)
+        caliper_group = f"caliper_{group}"
+        self.add_loft(caliper_group, "caliper", rings, closed_u=True, cap_start=True, cap_end=True)
         return group
 
     def add_wheel_arch_liner(self, cx, cy, cz, arch_radius, arch_depth, is_left: bool, segs=32):

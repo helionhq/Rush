@@ -194,11 +194,17 @@ final class ModelLoader {
 
         let wheelNames = ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
         var foundWheelBuckets: [String: [SCNNode]] = [:]
+        var foundCaliperBuckets: [String: [SCNNode]] = [:]
 
         clonedContent.enumerateHierarchy { node, _ in
             if let name = node.name?.lowercased() {
-                for wName in wheelNames where name == wName || name.hasPrefix(wName + "_") {
-                    foundWheelBuckets[wName, default: []].append(node)
+                for wName in wheelNames {
+                    let calName = "caliper_\(wName)"
+                    if name == calName || name.hasPrefix(calName + "_") {
+                        foundCaliperBuckets[wName, default: []].append(node)
+                    } else if name == wName || name.hasPrefix(wName + "_") {
+                        foundWheelBuckets[wName, default: []].append(node)
+                    }
                 }
             }
 
@@ -222,7 +228,7 @@ final class ModelLoader {
             node.castsShadow = isPlayer
         }
 
-        // Reparent wheels cleanly onto rootNode pivoted at exact hub center
+        // Reparent wheels & per-wheel calipers onto non-rolling hub nodes pivoted at exact hub center
         for wName in wheelNames {
             guard let nodes = foundWheelBuckets[wName], !nodes.isEmpty else { continue }
             let primary = nodes[0]
@@ -238,11 +244,29 @@ final class ModelLoader {
                 )
             }
 
+            // Hub node stays outside bodyTiltNode; front hub nodes steer around Y (moving both wheel + caliper!)
+            let hubNode = SCNNode()
+            hubNode.name = "\(wName)_hub"
+            hubNode.position = hubCenter
+            rootNode.addChildNode(hubNode)
+
+            // Mount stationary per-wheel caliper directly under hubNode (steers on front, never spins!)
+            if let caliperNodes = foundCaliperBuckets[wName] {
+                for calNode in caliperNodes {
+                    if let p = calNode.parent, caliperNodes.contains(p) { continue }
+                    calNode.removeFromParentNode()
+                    calNode.pivot = SCNMatrix4MakeTranslation(hubCenter.x, hubCenter.y, hubCenter.z)
+                    calNode.position = SCNVector3Zero
+                    hubNode.addChildNode(calNode)
+                }
+            }
+
+            // Mount spinning tire + rim + rotor inside spinPivot under hubNode
             let spinPivot = SCNNode()
             spinPivot.name = "\(wName)_spin"
+            spinPivot.position = SCNVector3Zero
 
             for wheelNode in nodes {
-                // Avoid reparenting a child whose parent was already moved
                 if let p = wheelNode.parent, nodes.contains(p) { continue }
                 wheelNode.removeFromParentNode()
                 wheelNode.pivot = SCNMatrix4MakeTranslation(hubCenter.x, hubCenter.y, hubCenter.z)
@@ -250,18 +274,9 @@ final class ModelLoader {
                 spinPivot.addChildNode(wheelNode)
             }
 
-            if wName == "wheel_fl" || wName == "wheel_fr" {
-                let steerPivot = SCNNode()
-                steerPivot.name = "\(wName)_steer"
-                steerPivot.position = hubCenter
-                steerPivot.addChildNode(spinPivot)
-                rootNode.addChildNode(steerPivot)
-                if wName == "wheel_fl" { frontLeftSteer = steerPivot }
-                if wName == "wheel_fr" { frontRightSteer = steerPivot }
-            } else {
-                spinPivot.position = hubCenter
-                rootNode.addChildNode(spinPivot)
-            }
+            hubNode.addChildNode(spinPivot)
+            if wName == "wheel_fl" { frontLeftSteer = hubNode }
+            if wName == "wheel_fr" { frontRightSteer = hubNode }
             wheelSpinNodes.append(spinPivot)
         }
 

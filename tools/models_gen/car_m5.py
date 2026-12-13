@@ -543,9 +543,11 @@ def build_car_m5(out_dir: Path) -> dict:
 
 
 if __name__ == "__main__":
-    res = build_car_m5(Path("Rush/Resources/Models"))
+    # Write standalone test exports to a preview dir so bundled Rush/Resources/Models & model_metadata.json stay in sync.
+    # Run `python tools/generate_models.py` to update bundled assets + metadata together.
+    res = build_car_m5(Path("tools/previews/single_models"))
     d = res["dimensions"]
-    print(f"car_m5 -> {res['obj']}")
+    print(f"car_m5 (preview export) -> {res['obj']}")
     print(f"  size  W {d['width']:.3f}  H {d['height']:.3f}  L {d['length']:.3f}  min_y={d['min'][1]:.4f}")
     print(f"  triangles {res['triangle_count']}  (dropped degenerate: {res['dropped_degenerate']})")
     print(f"  exhaust tips {res['exhaust_tips']}")

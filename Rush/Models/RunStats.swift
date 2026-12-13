@@ -26,6 +26,7 @@ final class RunHUDState: ObservableObject {
 
     @Published var livesRemaining: Int = 3
     @Published var maxLives: Int = 3
+    @Published var activeTrafficMode: TrafficMode = .balanced
     @Published var isInvulnerable: Bool = false
     @Published var damageFlashAlpha: Double = 0.0
     @Published var speedLineIntensity: Double = 0.0
@@ -74,6 +75,7 @@ final class RunHUDState: ObservableObject {
 
         self.livesRemaining = maxLives
         self.maxLives = maxLives
+        self.activeTrafficMode = mode
         self.isInvulnerable = false
         self.damageFlashAlpha = 0.0
         self.speedLineIntensity = 0.0

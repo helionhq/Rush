@@ -50,8 +50,9 @@ private struct PopEvent {
 }
 
 final class EngineAudioEngine {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
+    private var configChangeObserver: NSObjectProtocol?
     private var isRunning = false
     private var shouldBeRunning = false
     private var isBuiltInSpeaker = true
@@ -132,6 +133,9 @@ final class EngineAudioEngine {
 
     deinit {
         revTimer?.invalidate()
+        if let cfgObs = configChangeObserver {
+            NotificationCenter.default.removeObserver(cfgObs)
+        }
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -191,7 +195,34 @@ final class EngineAudioEngine {
             }
         })
 
+        attachEngineConfigObserver()
+
         observers.append(nc.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            // Media services reset invalidates the old AVAudioEngine; recreate it, clear running state,
+            // and defer audio-session activation & playback until the next user action (resume/start/rev).
+            self.revTimer?.invalidate()
+            self.engine.stop()
+            self.isRunning = false
+            self.shouldBeRunning = false
+            self.sourceNode = nil
+            self.engine = AVAudioEngine()
+            self.attachEngineConfigObserver()
+            self.detectOutputRoute()
+            self.rebuildGraph()
+        })
+    }
+
+    private func attachEngineConfigObserver() {
+        let nc = NotificationCenter.default
+        if let existing = configChangeObserver {
+            nc.removeObserver(existing)
+        }
+        configChangeObserver = nc.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: engine,
             queue: .main
@@ -201,21 +232,7 @@ final class EngineAudioEngine {
             if self.shouldBeRunning {
                 self.restartAfterRouteOrConfigChange()
             }
-        })
-
-        observers.append(nc.addObserver(
-            forName: AVAudioSession.mediaServicesWereResetNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self = self else { return }
-            self.setupAudioSession()
-            self.detectOutputRoute()
-            self.rebuildGraph()
-            if self.shouldBeRunning {
-                self.start()
-            }
-        })
+        }
     }
 
     private func restartAfterRouteOrConfigChange() {
@@ -398,6 +415,26 @@ final class EngineAudioEngine {
                 self.bovEnvelope *= (1.0 - 5.2 * invSR)
 
                 if self.smoothedMaster < 0.0005 {
+                    // Advance & retire one-shot envelopes while muted so stale effects never resume after unmuting!
+                    if self.crashAge < 0.52 {
+                        self.crashAge += invSR
+                    }
+                    for idx in 0..<self.pops.count where self.pops[idx].active {
+                        if self.pops[idx].delay > 0 {
+                            self.pops[idx].delay -= invSR
+                        } else {
+                            self.pops[idx].age += invSR
+                            if self.pops[idx].age >= self.pops[idx].duration {
+                                self.pops[idx].active = false
+                            }
+                        }
+                    }
+                    for idx in 0..<self.whooshes.count where self.whooshes[idx].active {
+                        self.whooshes[idx].age += invSR
+                        if self.whooshes[idx].age >= self.whooshes[idx].duration {
+                            self.whooshes[idx].active = false
+                        }
+                    }
                     leftPtr[frame] = 0
                     rightPtr[frame] = 0
                     continue
@@ -652,6 +689,7 @@ final class EngineAudioEngine {
     func start() {
         shouldBeRunning = true
         guard !isRunning else { return }
+        setupAudioSession()
         do {
             try AVAudioSession.sharedInstance().setActive(true)
             try engine.start()

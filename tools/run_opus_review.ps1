@@ -12,4 +12,12 @@ Review the entire Rush iOS endless highway driving game in this workspace:
 Give concrete, prioritized, actionable feedback with file paths and line numbers. Do NOT edit files unless asked.
 "@
 
+if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
+    Write-Error "Claude Code CLI ('claude') was not found on PATH. Install Claude Code and retry."
+    exit 1
+}
+
 $prompt | claude -p --model opus --effort high --output-format text
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}

@@ -566,4 +566,5 @@ def build_all_traffic(out_dir: Path, verbose: bool = False) -> dict[str, dict]:
 
 
 if __name__ == "__main__":
-    build_all_traffic(Path("Rush/Resources/Models"), verbose=True)
+    # Write standalone test exports to a preview dir; run `python tools/generate_models.py` to update bundled assets + metadata.
+    build_all_traffic(Path("tools/previews/single_models"), verbose=True)

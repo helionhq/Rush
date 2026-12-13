@@ -64,6 +64,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     private var tiltCalibrated: Bool = false
     private var tiltFiltered: Float = 0.0
     private var cachedLandscapeSign: Float = -1.0
+    private var orientationObserver: NSObjectProtocol?
 
     // Scene nodes
     private let cameraNode = SCNNode()
@@ -81,7 +82,6 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     private let chunkLength: Float = 44.0
     private let chunkCount: Int = 13
     private var roadChunks: [SCNNode] = []
-    private var roadScrollZ: Float = 0.0
 
     // Timing, Scoring & Crash Reveal
     private var lastFrameTime: TimeInterval = 0
@@ -128,10 +128,24 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         ModelLoader.shared.preloadAllTemplates()
         setupScene()
         prewarmTrafficPool()
+        observeOrientationChanges()
     }
 
     deinit {
+        if let obs = orientationObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
         stopSession()
+    }
+
+    private func observeOrientationChanges() {
+        orientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshLandscapeOrientation(resetCalibrationIfChanged: true)
+        }
     }
 
     private func enqueueOnRenderThread(_ block: @escaping () -> Void) {
@@ -481,7 +495,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         DispatchQueue.main.async {
             UIApplication.shared.isIdleTimerDisabled = true
             self.hud.reset(maxLives: maxLives, mode: mode)
-            self.cacheCurrentLandscapeSign()
+            self.refreshLandscapeOrientation(resetCalibrationIfChanged: true)
         }
         haptics.isEnabled = config.hapticsEnabled
         haptics.prepare()
@@ -516,9 +530,11 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             attachTrafficRigFromPool(for: state)
         }
 
-        // Reset physics, scoring, camera
+        // Reset physics, road chunk layout, scoring, camera
         physics.reset(for: config.car)
-        roadScrollZ = 0
+        for idx in 0..<roadChunks.count {
+            roadChunks[idx].position.z = Float(1 - idx) * chunkLength
+        }
         scoreAccumulator = 0
         comboCount = 0
         comboTimer = 0
@@ -584,10 +600,11 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         DispatchQueue.main.async {
             UIApplication.shared.isIdleTimerDisabled = true
             self.hud.isPaused = false
-            self.cacheCurrentLandscapeSign()
+            self.refreshLandscapeOrientation(resetCalibrationIfChanged: true)
         }
         haptics.isEnabled = hapticsOn
         configureMotionInput(scheme: scheme)
+        audio.start()
 
         enqueueOnRenderThread { [weak self] in
             guard let self = self else { return }
@@ -661,14 +678,21 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         inputLock.unlock()
     }
 
-    private func cacheCurrentLandscapeSign() {
+    private func refreshLandscapeOrientation(resetCalibrationIfChanged: Bool) {
         let scenes = UIApplication.shared.connectedScenes
         let windowScene = scenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene
             ?? scenes.first as? UIWindowScene
-        let orient = windowScene?.interfaceOrientation ?? .landscapeRight
+        guard let orient = windowScene?.interfaceOrientation,
+              orient == .landscapeLeft || orient == .landscapeRight else { return }
         let sign: Float = (orient == .landscapeLeft) ? -1.0 : 1.0
         inputLock.lock()
+        let changed = (cachedLandscapeSign != sign)
         cachedLandscapeSign = sign
+        if changed && resetCalibrationIfChanged {
+            tiltCalibrated = false
+            tiltFiltered = 0
+            tiltSteerValue = 0
+        }
         inputLock.unlock()
     }
 
@@ -805,13 +829,16 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             }
         }
 
-        // 4. Scroll flattened endless highway chunks seamlessly
-        roadScrollZ += physics.speedMPS * dt
-        while roadScrollZ >= chunkLength {
-            roadScrollZ -= chunkLength
+        // 4. Advance every visible highway chunk smoothly; recycle only chunks that passed behind the camera!
+        let dz = physics.speedMPS * dt
+        for chunk in roadChunks {
+            chunk.position.z += dz
         }
-        for idx in 0..<roadChunks.count {
-            roadChunks[idx].position.z = Float(1 - idx) * chunkLength + roadScrollZ
+        var minZ = roadChunks.map(\.position.z).min() ?? 0.0
+        let recycleThreshold = chunkLength * 1.5
+        for chunk in roadChunks where chunk.position.z > recycleThreshold {
+            minZ -= chunkLength
+            chunk.position.z = minZ
         }
 
         // 5. Step formation-locked traffic director
@@ -1134,6 +1161,9 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         let cTimerFrac = Double(comboTimer / comboDuration)
         let cuts = cleanCutsCount
 
+        // Freeze Game Over result snapshot once Game Over card is shown (slow-mo crash continues in 3D!)
+        let freezeFinalStats = isGameOverShown
+
         // Diff-checked updates to avoid redundant SwiftUI body invalidations!
         DispatchQueue.main.async {
             if self.hud.speedKmh != speedInt { self.hud.speedKmh = speedInt }
@@ -1144,17 +1174,20 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             if self.hud.isRedline != redline { self.hud.isRedline = redline }
             if self.hud.isBraking != braking { self.hud.isBraking = braking }
             if self.hud.isBoostSurge != surge { self.hud.isBoostSurge = surge }
-            if self.hud.score != scoreVal { self.hud.score = scoreVal }
-            if abs(self.hud.distanceKm - distKm) > 0.009 { self.hud.distanceKm = distKm }
-            if self.hud.topSpeedKmh != topSpd { self.hud.topSpeedKmh = topSpd }
-            if self.hud.livesRemaining != lives { self.hud.livesRemaining = lives }
-            if self.hud.isInvulnerable != invuln { self.hud.isInvulnerable = invuln }
             if abs(self.hud.damageFlashAlpha - dmgAlpha) > 0.015 { self.hud.damageFlashAlpha = dmgAlpha }
             if abs(self.hud.speedLineIntensity - speedLines) > 0.015 { self.hud.speedLineIntensity = speedLines }
-            if self.hud.comboCount != cCount { self.hud.comboCount = cCount }
-            if abs(self.hud.comboMultiplier - cMult) > 0.01 { self.hud.comboMultiplier = cMult }
-            if abs(self.hud.comboTimeRemaining - cTimerFrac) > 0.015 { self.hud.comboTimeRemaining = cTimerFrac }
-            if self.hud.cleanCutsCount != cuts { self.hud.cleanCutsCount = cuts }
+
+            if !freezeFinalStats {
+                if self.hud.score != scoreVal { self.hud.score = scoreVal }
+                if abs(self.hud.distanceKm - distKm) > 0.009 { self.hud.distanceKm = distKm }
+                if self.hud.topSpeedKmh != topSpd { self.hud.topSpeedKmh = topSpd }
+                if self.hud.livesRemaining != lives { self.hud.livesRemaining = lives }
+                if self.hud.isInvulnerable != invuln { self.hud.isInvulnerable = invuln }
+                if self.hud.comboCount != cCount { self.hud.comboCount = cCount }
+                if abs(self.hud.comboMultiplier - cMult) > 0.01 { self.hud.comboMultiplier = cMult }
+                if abs(self.hud.comboTimeRemaining - cTimerFrac) > 0.015 { self.hud.comboTimeRemaining = cTimerFrac }
+                if self.hud.cleanCutsCount != cuts { self.hud.cleanCutsCount = cuts }
+            }
 
             if let callout = callout {
                 self.hud.activeCallout = callout

@@ -58,8 +58,11 @@ struct TrafficCarState {
     var passedPlayer: Bool = false
     var dopplerTriggered: Bool = false
     var collidedWithPlayer: Bool = false
+    var crossedCollisionThreshold: Bool = false
+    var startedOverlapFromBehind: Bool = false
     var closestLatGapWhilePassing: Float = 999.0
     var wasOverlappingZ: Bool = false
+    var isCurrentlyOverlappingZ: Bool = false
     var passSide: Int = 0 // -1 = traffic on player's left, +1 = traffic on player's right
 }
 
@@ -94,7 +97,6 @@ final class TrafficDirector {
     private var mode: TrafficMode = .balanced
     private var distanceUntilNextWave: Float = 150.0
     private var lastOpenLane: Int = 1
-    private var lastWaveArrivalTime: TimeInterval = 0.0
 
     // Time-based rhythmic pacing (Sprint Patch <-> Weave Cluster)
     private enum PacingPhase {
@@ -140,7 +142,6 @@ final class TrafficDirector {
         self.lastLeftPassGap = 99.0
         self.lastRightPassGap = 99.0
         self.lastOpenLane = 1
-        self.lastWaveArrivalTime = 0.0
         self.pacingPhase = .sprintPatch
 
         switch mode {
@@ -273,40 +274,50 @@ final class TrafficDirector {
             let zOverlap = abs(car.posZ) < (playerHalfL + car.type.halfLength - 0.16)
 
             if zOverlap {
+                // Classify rear approaches on overlap entry and preserve exemption until full separation!
+                if !cars[i].isCurrentlyOverlappingZ {
+                    cars[i].isCurrentlyOverlappingZ = true
+                    cars[i].startedOverlapFromBehind = (car.posZ > 0.0 && car.speedMPS > playerSpeedMPS)
+                }
                 cars[i].wasOverlappingZ = true
                 if latGap < cars[i].closestLatGapWhilePassing {
                     cars[i].closestLatGapWhilePassing = latGap
                     cars[i].passSide = (car.posX < playerX) ? -1 : 1
                 }
 
-                // Ignore unfair rear-end collision from traffic behind us after a slowdown
-                let isRearEndFromBehind = (car.posZ > 0.3 && car.speedMPS > playerSpeedMPS)
-
-                if latGap < -0.06 && !cars[i].collidedWithPlayer && !playerInvulnerable && !isRearEndFromBehind {
-                    cars[i].collidedWithPlayer = true
-                    cars[i].passedPlayer = true
-                    // Shove struck traffic car visibly away!
-                    let shoveDir: Float = (car.posX >= playerX) ? 1.0 : -1.0
-                    cars[i].hitLatVel = shoveDir * 4.5
-                    cars[i].hitYawKick = shoveDir * 0.24
-                    cars[i].speedMPS = max(12.0, cars[i].speedMPS - 5.5)
-                    result.collidedCar = cars[i]
+                // Always mark body-overlapping passes as unscorable even while invulnerable!
+                if latGap < -0.06 {
+                    cars[i].crossedCollisionThreshold = true
+                    if !cars[i].collidedWithPlayer && !playerInvulnerable && !cars[i].startedOverlapFromBehind {
+                        cars[i].collidedWithPlayer = true
+                        cars[i].passedPlayer = true
+                        let shoveDir: Float = (car.posX >= playerX) ? 1.0 : -1.0
+                        cars[i].hitLatVel = shoveDir * 4.5
+                        cars[i].hitYawKick = shoveDir * 0.24
+                        cars[i].speedMPS = max(12.0, cars[i].speedMPS - 5.5)
+                        result.collidedCar = cars[i]
+                    }
                 }
-            } else if !cars[i].passedPlayer && car.posZ > (playerHalfL + car.type.halfLength * 0.35) {
-                cars[i].passedPlayer = true
-                // Anti-shoulder-farming: no clean-cut farming while cruising on emergency shoulders!
-                if !cars[i].collidedWithPlayer && cars[i].wasOverlappingZ && !playerOnShoulder {
-                    let minGap = max(0.0, cars[i].closestLatGapWhilePassing)
-                    let pan: Float = Float(cars[i].passSide) * min(1.0, max(0.35, 1.0 - minGap * 0.18))
+            } else {
+                if cars[i].isCurrentlyOverlappingZ {
+                    cars[i].isCurrentlyOverlappingZ = false
+                    cars[i].startedOverlapFromBehind = false
+                }
+                if !cars[i].passedPlayer && car.posZ > (playerHalfL + car.type.halfLength * 0.35) {
+                    cars[i].passedPlayer = true
+                    // Anti-shoulder-farming & exclude any pass that crossed the collision threshold!
+                    if !cars[i].collidedWithPlayer && !cars[i].crossedCollisionThreshold && cars[i].wasOverlappingZ && !playerOnShoulder {
+                        let minGap = max(0.0, cars[i].closestLatGapWhilePassing)
+                        let pan: Float = Float(cars[i].passSide) * min(1.0, max(0.35, 1.0 - minGap * 0.18))
 
-                    if playerSpeedMPS >= 30.0 && relSpeed >= 7.0 {
-                        if minGap < 0.65 {
-                            recordSidePass(side: cars[i].passSide, gap: minGap, result: &result, pan: pan, relSpeed: relSpeed, kind: .closeCall)
-                        } else if minGap < 1.55 {
-                            recordSidePass(side: cars[i].passSide, gap: minGap, result: &result, pan: pan, relSpeed: relSpeed, kind: .cleanCut)
-                        } else if minGap < 2.38 {
-                            // Wide flanking pass: doesn't score alone, DOES register for classic Thread the Needle (lanes 0 & 2 split)!
-                            checkClassicThreadTheNeedle(side: cars[i].passSide, gap: minGap, result: &result, relSpeed: relSpeed)
+                        if playerSpeedMPS >= 30.0 && relSpeed >= 7.0 {
+                            if minGap < 0.65 {
+                                recordSidePass(side: cars[i].passSide, gap: minGap, result: &result, pan: pan, relSpeed: relSpeed, kind: .closeCall)
+                            } else if minGap < 1.55 {
+                                recordSidePass(side: cars[i].passSide, gap: minGap, result: &result, pan: pan, relSpeed: relSpeed, kind: .cleanCut)
+                            } else if minGap < 2.38 {
+                                checkClassicThreadTheNeedle(side: cars[i].passSide, gap: minGap, result: &result, relSpeed: relSpeed)
+                            }
                         }
                     }
                 }
@@ -455,15 +466,20 @@ final class TrafficDirector {
         let candidateOpenLanes = (0..<HighwayLayout.laneCount).filter { abs($0 - lastOpenLane) <= maxJump }
         let openLane = candidateOpenLanes.randomElement() ?? Int.random(in: 0..<HighwayLayout.laneCount)
 
-        // Arrival-time (TTA) validation against previous wave!
+        // Dynamic arrival-time (TTA) validation against actual furthest-ahead active car at CURRENT player speed!
         let clusterKmh: Float = Float.random(in: 102...126)
         let clusterSpeedMPS = clusterKmh / 3.6
         let closingSpeed = max(playerSpeedMPS - clusterSpeedMPS, 10.0)
-        let tta = TimeInterval(-baseZ / closingSpeed)
+        let newWaveTTA = -baseZ / closingSpeed
         let lanesToMove = abs(openLane - lastOpenLane)
-        let minTimeNeeded = TimeInterval(Float(lanesToMove) * 0.42 + 0.32)
-        if (elapsedTime + tta) - lastWaveArrivalTime < minTimeNeeded {
-            return []
+        let minTimeNeeded: Float = Float(lanesToMove) * 0.42 + 0.32
+
+        if let furthestAheadCar = cars.filter({ $0.posZ < 0 }).min(by: { $0.posZ < $1.posZ }) {
+            let prevClosing = max(playerSpeedMPS - furthestAheadCar.speedMPS, 10.0)
+            let prevLiveTTA = -furthestAheadCar.posZ / prevClosing
+            if (newWaveTTA - prevLiveTTA) < minTimeNeeded {
+                return []
+            }
         }
 
         let count: Int
@@ -535,7 +551,6 @@ final class TrafficDirector {
 
         if !spawned.isEmpty {
             lastOpenLane = openLane
-            lastWaveArrivalTime = elapsedTime + tta
         }
 
         return spawned

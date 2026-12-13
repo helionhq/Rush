@@ -626,13 +626,14 @@ def build_car_hypercar(out_dir: Path) -> dict:
 
 
 if __name__ == "__main__":
-    res = build_car_hypercar(Path("Rush/Resources/Models"))
+    # Write standalone test exports to a preview dir; run `python tools/generate_models.py` to update bundled assets + metadata.
+    res = build_car_hypercar(Path("tools/previews/single_models"))
     d = res["dimensions"]
-    print(f"car_hypercar -> {res['obj']}")
+    print(f"car_hypercar (preview export) -> {res['obj']}")
     print(f"  size  W {d['width']:.3f}  H {d['height']:.3f}  L {d['length']:.3f}")
     print(f"  min {np.round(d['min'], 3).tolist()}  max {np.round(d['max'], 3).tolist()}")
     print(f"  triangles {res['triangle_count']}  (dropped degenerate: {res['dropped_degenerate']})")
-    wheel_tris = sum(v for k, v in res["groups"].items() if k.startswith("wheel_") or k == "calipers")
+    wheel_tris = sum(v for k, v in res["groups"].items() if k.startswith("wheel_") or k.startswith("caliper"))
     print(f"  body/detail triangles {res['triangle_count'] - wheel_tris}, wheel+caliper triangles {wheel_tris}")
     for g, n in sorted(res["groups"].items()):
         print(f"    {g:<13} {n}")

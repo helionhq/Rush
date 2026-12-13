@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -89,12 +89,20 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUSTOM_TAG: ${{ inputs.release_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          CUSTOM_TAG="${{ inputs.release_tag }}"
           if [ -n "$CUSTOM_TAG" ]; then
             TAG="$CUSTOM_TAG"
+            if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              EXISTING_SHA=$(git rev-parse "refs/tags/$TAG^{commit}")
+              if [ "$EXISTING_SHA" != "$GITHUB_SHA" ]; then
+                echo "Error: existing tag '$TAG' points to $EXISTING_SHA, not built commit $GITHUB_SHA." >&2
+                exit 1
+              fi
+            fi
           else
-            TAG="v1.0.${{ github.run_number }}"
+            TAG="v1.0.${RUN_NUMBER}"
           fi
           SHORT_SHA="${GITHUB_SHA::7}"
 
@@ -111,6 +119,7 @@ jobs:
             > build/release_notes.md
 
           gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
             build/Rush-unsigned.ipa \
             build/Rush-unsigned.ipa.sha256 \
             --title "Rush ${TAG}" \

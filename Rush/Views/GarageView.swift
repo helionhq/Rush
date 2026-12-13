@@ -127,6 +127,8 @@ struct GarageView: View {
                                     .scaleEffect(isSelected ? 1.15 : 1.0)
                                     .animation(.spring(response: 0.25), value: isSelected)
                             }
+                            .accessibilityLabel(swatch.name)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
 
                         Text(selectedPaint.name)

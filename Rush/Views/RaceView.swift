@@ -39,22 +39,25 @@ struct RaceView: View {
                 .allowsHitTesting(false)
             }
 
-            // 4. Active Racing HUD + Multi-Touch Controls
+            // 4. Active Racing HUD + Multi-Touch Controls (responsive for iPhone SE 667pt landscape!)
             if !hud.isGameOver {
-                ZStack {
-                    VStack(spacing: 0) {
-                        topHUDBar
-                        Spacer()
-                        bottomControlsAndTelemetry
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                GeometryReader { geo in
+                    let isCompact = geo.size.width < 740
+                    ZStack {
+                        VStack(spacing: 0) {
+                            topHUDBar
+                            Spacer()
+                            bottomControlsAndTelemetry(isCompact: isCompact)
+                        }
+                        .padding(.horizontal, isCompact ? 10 : 14)
+                        .padding(.vertical, isCompact ? 8 : 10)
 
-                    // Eye-level Clean Cut / Thread the Needle Callout right above telemetry!
-                    if let callout = hud.activeCallout {
-                        calloutBanner(callout)
-                            .offset(y: 44)
-                            .allowsHitTesting(false)
+                        // Eye-level Clean Cut / Thread the Needle Callout right above telemetry!
+                        if let callout = hud.activeCallout {
+                            calloutBanner(callout)
+                                .offset(y: isCompact ? 34 : 44)
+                                .allowsHitTesting(false)
+                        }
                     }
                 }
             }
@@ -64,12 +67,12 @@ struct RaceView: View {
                 pauseOverlay
             }
 
-            // 6. Game Over Summary Overlay
+            // 6. Game Over Summary Overlay (uses captured run mode, never mutable pause settings!)
             if hud.isGameOver {
                 GameOverView(
                     hud: hud,
                     car: settings.selectedCar,
-                    trafficMode: settings.trafficMode,
+                    trafficMode: hud.activeTrafficMode,
                     onRestart: {
                         controller?.startNewRun()
                     },
@@ -206,7 +209,7 @@ struct RaceView: View {
                 HStack(spacing: 10) {
                     Text(String(format: "%.2f KM", hud.distanceKm))
                     Text("•")
-                    Text(settings.trafficMode.title)
+                    Text(hud.activeTrafficMode.title)
                         .foregroundColor(Color(red: 1.0, green: 0.55, blue: 0.30))
                 }
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -245,62 +248,63 @@ struct RaceView: View {
         .id(callout.id)
     }
 
-    // MARK: - Bottom Controls & Telemetry Cluster
+    // MARK: - Bottom Controls & Telemetry Cluster (Adapts cleanly down to iPhone SE 667pt landscape!)
 
-    private var bottomControlsAndTelemetry: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+    private func bottomControlsAndTelemetry(isCompact: Bool) -> some View {
+        let sideWidth: CGFloat = isCompact ? 168 : 220
+        return HStack(alignment: .bottom, spacing: isCompact ? 6 : 12) {
             // LEFT: Steering Controls
-            steeringControls
-                .frame(width: 220, height: 112, alignment: .bottom)
+            steeringControls(isCompact: isCompact)
+                .frame(width: sideWidth, height: isCompact ? 96 : 112, alignment: .bottom)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             // CENTER: Digital Speedometer + Gear + LED Shift Bar
-            telemetryCluster
+            telemetryCluster(isCompact: isCompact)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             // RIGHT: Brake + Gas (+ optional Manual Shift Paddles)
-            pedalControls
-                .frame(width: 215, alignment: .trailing)
+            pedalControls(isCompact: isCompact)
+                .frame(width: sideWidth, alignment: .trailing)
         }
     }
 
     @ViewBuilder
-    private var steeringControls: some View {
+    private func steeringControls(isCompact: Bool) -> some View {
         switch settings.controlScheme {
         case .buttons:
             UnifiedSteerButtonsPad { val in
                 controller?.setButtonSteer(val)
             }
-            .frame(width: 216, height: 96)
+            .frame(width: isCompact ? 166 : 216, height: isCompact ? 82 : 96)
 
         case .drag:
             MultiTouchDragSteerPad { val in
                 controller?.setDragSteer(val)
             }
-            .frame(width: 218, height: 108)
+            .frame(width: isCompact ? 166 : 218, height: isCompact ? 92 : 108)
 
         case .tilt:
             HStack(spacing: 6) {
                 Image(systemName: "iphone.gen3.landscape")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: isCompact ? 13 : 15, weight: .bold))
                 Text("TILT STEER")
-                    .font(.system(size: 11, weight: .black))
+                    .font(.system(size: isCompact ? 10 : 11, weight: .black))
                     .tracking(1.0)
             }
             .foregroundColor(.white.opacity(0.65))
-            .padding(.horizontal, 14)
+            .padding(.horizontal, isCompact ? 10 : 14)
             .padding(.vertical, 10)
             .background(Color.black.opacity(0.32))
             .clipShape(Capsule())
         }
     }
 
-    private var telemetryCluster: some View {
-        VStack(spacing: 5) {
+    private func telemetryCluster(isCompact: Bool) -> some View {
+        VStack(spacing: isCompact ? 4 : 5) {
             // Sweeping 16-segment LED Shift Bar
-            HStack(spacing: 3) {
+            HStack(spacing: isCompact ? 2 : 3) {
                 ForEach(0..<16, id: \.self) { seg in
                     let threshold = Double(seg) / 16.0
                     let lit = hud.rpmNormalized >= threshold
@@ -311,20 +315,20 @@ struct RaceView: View {
                     }()
                     RoundedRectangle(cornerRadius: 2)
                         .fill(lit ? segColor : Color.white.opacity(0.14))
-                        .frame(width: 11, height: seg >= 13 ? 9 : 7)
+                        .frame(width: isCompact ? 8 : 11, height: seg >= 13 ? 9 : 7)
                 }
             }
             .drawingGroup()
 
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: isCompact ? 8 : 12) {
                 // Bold Gear Indicator Box
                 VStack(spacing: 0) {
                     Text("GEAR")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: 7, weight: .bold))
                         .tracking(1.0)
                         .foregroundColor(.white.opacity(0.55))
                     Text("\(hud.gear)")
-                        .font(.system(size: 28, weight: .black, design: .rounded))
+                        .font(.system(size: isCompact ? 22 : 28, weight: .black, design: .rounded))
                         .italic()
                         .foregroundColor(
                             hud.isShifting
@@ -332,7 +336,7 @@ struct RaceView: View {
                                 : (hud.isRedline ? Color(red: 1.0, green: 0.22, blue: 0.28) : .white)
                         )
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: isCompact ? 38 : 48, height: isCompact ? 40 : 48)
                 .background(hud.isShifting ? Color.white.opacity(0.22) : Color.white.opacity(0.09))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
@@ -346,22 +350,22 @@ struct RaceView: View {
                 // Digital Speedometer
                 VStack(alignment: .leading, spacing: -4) {
                     Text("\(hud.speedKmh)")
-                        .font(.system(size: 40, weight: .black, design: .rounded))
+                        .font(.system(size: isCompact ? 32 : 40, weight: .black, design: .rounded))
                         .italic()
                         .monospacedDigit()
                         .foregroundColor(hud.isBoostSurge ? Color(red: 0.35, green: 0.94, blue: 1.0) : .white)
-                        .frame(minWidth: 92, alignment: .leading)
-                    HStack(spacing: 6) {
+                        .frame(minWidth: isCompact ? 72 : 92, alignment: .leading)
+                    HStack(spacing: 5) {
                         Text("KM/H")
                             .font(.system(size: 9, weight: .black))
-                            .tracking(1.4)
+                            .tracking(1.2)
                             .foregroundColor(.white.opacity(0.58))
                         if hud.isBoostSurge {
                             Text("SURGE")
                                 .font(.system(size: 8, weight: .black))
-                                .tracking(1.0)
+                                .tracking(0.8)
                                 .foregroundColor(.black)
-                                .padding(.horizontal, 5)
+                                .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
                                 .background(Color(red: 0.35, green: 0.94, blue: 1.0))
                                 .clipShape(Capsule())
@@ -370,8 +374,8 @@ struct RaceView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, isCompact ? 10 : 14)
+        .padding(.vertical, isCompact ? 6 : 8)
         .background(Color.black.opacity(0.50))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
@@ -383,18 +387,18 @@ struct RaceView: View {
         )
     }
 
-    private var pedalControls: some View {
-        VStack(alignment: .trailing, spacing: 8) {
+    private func pedalControls(isCompact: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: isCompact ? 6 : 8) {
             if settings.manualShifting {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         controller?.requestShiftDown()
                     } label: {
                         Text("− GEAR")
-                            .font(.system(size: 11, weight: .black))
+                            .font(.system(size: isCompact ? 10 : 11, weight: .black))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, isCompact ? 9 : 12)
+                            .padding(.vertical, 6)
                             .background(Color.black.opacity(0.52))
                             .clipShape(Capsule())
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
@@ -403,17 +407,17 @@ struct RaceView: View {
                         controller?.requestShiftUp()
                     } label: {
                         Text("+ GEAR")
-                            .font(.system(size: 11, weight: .black))
+                            .font(.system(size: isCompact ? 10 : 11, weight: .black))
                             .foregroundColor(.black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, isCompact ? 9 : 12)
+                            .padding(.vertical, 6)
                             .background(Color(red: 1.0, green: 0.72, blue: 0.16))
                             .clipShape(Capsule())
                     }
                 }
             }
 
-            HStack(alignment: .bottom, spacing: 12) {
+            HStack(alignment: .bottom, spacing: isCompact ? 8 : 12) {
                 // BRAKE Pedal
                 MultiTouchHoldPad { pressed in
                     controller?.setBrake(pressed)
@@ -430,18 +434,18 @@ struct RaceView: View {
                         .overlay(
                             VStack(spacing: 4) {
                                 Image(systemName: "stop.fill")
-                                    .font(.system(size: 14, weight: .bold))
+                                    .font(.system(size: isCompact ? 12 : 14, weight: .bold))
                                 Text("BRAKE")
-                                    .font(.system(size: 10, weight: .black))
+                                    .font(.system(size: isCompact ? 9 : 10, weight: .black))
                                     .tracking(1.0)
                             }
                             .foregroundColor(.white)
                         )
                         .scaleEffect(pressed ? 0.94 : 1.0)
                 }
-                .frame(width: 82, height: 76)
+                .frame(width: isCompact ? 68 : 82, height: isCompact ? 66 : 76)
 
-                // GAS Pedal (hidden only if autoGas is enabled — still shows compact WOT indicator)
+                // GAS Pedal
                 if settings.autoGas {
                     VStack(spacing: 4) {
                         Image(systemName: "bolt.fill")
@@ -452,7 +456,7 @@ struct RaceView: View {
                             .multilineTextAlignment(.center)
                             .foregroundColor(.white.opacity(0.8))
                     }
-                    .frame(width: 72, height: 76)
+                    .frame(width: isCompact ? 64 : 72, height: isCompact ? 66 : 76)
                     .background(Color.black.opacity(0.32))
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(
@@ -487,16 +491,16 @@ struct RaceView: View {
                             .overlay(
                                 VStack(spacing: 5) {
                                     Image(systemName: "flame.fill")
-                                        .font(.system(size: 22, weight: .black))
+                                        .font(.system(size: isCompact ? 18 : 22, weight: .black))
                                     Text("GAS")
-                                        .font(.system(size: 13, weight: .black))
-                                        .tracking(1.6)
+                                        .font(.system(size: isCompact ? 11 : 13, weight: .black))
+                                        .tracking(1.4)
                                 }
                                 .foregroundColor(.white)
                             )
                             .scaleEffect(pressed ? 0.95 : 1.0)
                     }
-                    .frame(width: 102, height: 110)
+                    .frame(width: isCompact ? 86 : 102, height: isCompact ? 94 : 110)
                 }
             }
         }

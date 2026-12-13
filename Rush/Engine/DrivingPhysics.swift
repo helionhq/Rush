@@ -59,6 +59,8 @@ final class DrivingPhysics {
     private var shiftCooldown: Float = 0.0
     private var postShiftBoostTimer: Float = 0.0
     private var postShiftIntensity: Float = 0.0
+    private var bufferedManualShiftDir: Int = 0 // -1 down, +1 up, 0 none
+    private var bufferedManualShiftTTL: Float = 0.0
     private var lastThrottle: Float = 0.0
 
     // Clean-cut momentum surge
@@ -117,6 +119,8 @@ final class DrivingPhysics {
         self.shiftCooldown = 0.0
         self.postShiftBoostTimer = 0.0
         self.postShiftIntensity = 0.0
+        self.bufferedManualShiftDir = 0
+        self.bufferedManualShiftTTL = 0.0
         self.lastThrottle = 0.0
 
         self.surgeTimer = 0.0
@@ -157,6 +161,14 @@ final class DrivingPhysics {
         invulnerabilityTimer = 1.85
         surgeTimer = 0.0
         surgeStrength = 0.0
+        // Cancel any in-progress shift & pending post-shift boost so recovery RPM/gear isn't overwritten!
+        isShifting = false
+        shiftTimer = 0.0
+        shiftCooldown = 0.0
+        postShiftBoostTimer = 0.0
+        postShiftIntensity = 0.0
+        bufferedManualShiftDir = 0
+        bufferedManualShiftTTL = 0.0
         pitchVelocity -= 1.2
         selectBestGearForCurrentSpeed()
     }
@@ -174,6 +186,10 @@ final class DrivingPhysics {
         // Timers & exponential decays (frame-rate independent!)
         if invulnerabilityTimer > 0 { invulnerabilityTimer = max(0, invulnerabilityTimer - dt) }
         if shiftCooldown > 0 { shiftCooldown = max(0, shiftCooldown - dt) }
+        if bufferedManualShiftTTL > 0 {
+            bufferedManualShiftTTL = max(0, bufferedManualShiftTTL - dt)
+            if bufferedManualShiftTTL == 0 { bufferedManualShiftDir = 0 }
+        }
         if impactSteerCutTimer > 0 { impactSteerCutTimer = max(0, impactSteerCutTimer - dt) }
         if postShiftBoostTimer > 0 { postShiftBoostTimer = max(0, postShiftBoostTimer - dt) }
         if surgeTimer > 0 {
@@ -219,13 +235,35 @@ final class DrivingPhysics {
             rpm = min(max(rpm, car.idleRPM), car.redlineRPM * 1.02)
         }
 
+        // Buffer manual paddle requests briefly (0.28s) so rapid taps during shift/cooldown are never dropped!
+        if manualShifting {
+            if input.shiftUpRequested {
+                bufferedManualShiftDir = 1
+                bufferedManualShiftTTL = 0.28
+            } else if input.shiftDownRequested {
+                bufferedManualShiftDir = -1
+                bufferedManualShiftTTL = 0.28
+            }
+        } else {
+            bufferedManualShiftDir = 0
+            bufferedManualShiftTTL = 0
+        }
+
         // Shift logic (Automatic racing DCT/Sequential or Manual Paddles)
         if !isShifting && shiftCooldown <= 0 {
             if manualShifting {
-                if input.shiftUpRequested && currentGear < car.gearRatios.count {
+                if bufferedManualShiftDir > 0 && currentGear < car.gearRatios.count {
+                    bufferedManualShiftDir = 0
+                    bufferedManualShiftTTL = 0
                     beginShift(to: currentGear + 1, isUpshift: true, events: &events)
-                } else if input.shiftDownRequested && currentGear > 1 {
+                } else if bufferedManualShiftDir < 0 && currentGear > 1 {
+                    bufferedManualShiftDir = 0
+                    bufferedManualShiftTTL = 0
                     beginShift(to: currentGear - 1, isUpshift: false, events: &events)
+                } else if bufferedManualShiftDir != 0 {
+                    // Already at gear boundary (1st or top gear); consume request
+                    bufferedManualShiftDir = 0
+                    bufferedManualShiftTTL = 0
                 }
             } else {
                 if currentGear < car.gearRatios.count && rpm >= car.shiftUpRPM && throttle > 0.25 {
