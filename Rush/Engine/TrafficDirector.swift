@@ -174,14 +174,17 @@ final class TrafficDirector {
 
         switch mode {
         case .light:
-            self.distanceUntilNextWave = 160.0
-            self.phaseTimeRemaining = 6.5
-        case .balanced:
+            // Previously RUSH: signature sprints + clean cuts
             self.distanceUntilNextWave = 135.0
             self.phaseTimeRemaining = 3.5
-        case .heavy:
+        case .balanced:
+            // Previously HEAVY: dense packs + fast weaving
             self.distanceUntilNextWave = 90.0
             self.phaseTimeRemaining = 1.8
+        case .heavy:
+            // NEW HEAVY: maximum expressway density with guaranteed passable lane
+            self.distanceUntilNextWave = 58.0
+            self.phaseTimeRemaining = 1.0
         }
         return oldIDs
     }
@@ -191,12 +194,12 @@ final class TrafficDirector {
         var spawned: [TrafficCarState] = []
         let initialZones: [Float]
         switch mode {
-        case .light:    initialZones = [-210.0, -330.0]
-        case .balanced: initialZones = [-175.0, -255.0, -335.0]
-        case .heavy:    initialZones = [-145.0, -210.0, -275.0, -340.0]
+        case .light:    initialZones = [-175.0, -255.0, -335.0]
+        case .balanced: initialZones = [-145.0, -210.0, -275.0, -340.0]
+        case .heavy:    initialZones = [-130.0, -182.0, -236.0, -290.0, -348.0]
         }
         for z in initialZones {
-            let wave = spawnWave(atBaseZ: z, playerSpeedMPS: 55.0, forceSparse: mode == .light)
+            let wave = spawnWave(atBaseZ: z, playerSpeedMPS: 55.0, forceSparse: false)
             spawned.append(contentsOf: wave)
         }
         return spawned
@@ -223,17 +226,18 @@ final class TrafficDirector {
             advancePacingPhase()
         }
 
-        // 2. Spawn new formation-locked waves ahead
+        // 2. Spawn new formation-locked waves ahead (horizon scales dynamically up to 600 km/h!)
         distanceUntilNextWave = max(0, distanceUntilNextWave - travelStep)
         let maxActiveCars: Int
         switch mode {
-        case .light:    maxActiveCars = 10
-        case .balanced: maxActiveCars = 20
-        case .heavy:    maxActiveCars = Int(18 + min(14, playerSpeedMPS / 6.0))
+        case .light:    maxActiveCars = 20
+        case .balanced: maxActiveCars = Int(18 + min(18, playerSpeedMPS / 6.0))
+        case .heavy:    maxActiveCars = Int(28 + min(18, playerSpeedMPS / 5.2))
         }
 
         if distanceUntilNextWave <= 0 && cars.count < maxActiveCars {
-            let spawnZ: Float = -320.0 - Float.random(in: 0...25.0)
+            let highSpeedHorizon = min(135.0, max(0.0, (playerSpeedMPS - 90.0) * 1.75))
+            let spawnZ: Float = -320.0 - highSpeedHorizon - Float.random(in: 0...25.0)
             let forceSparse = (pacingPhase == .sprintPatch)
             let newCars = spawnWave(atBaseZ: spawnZ, playerSpeedMPS: max(playerSpeedMPS, 40.0), forceSparse: forceSparse)
             result.spawnedCars.append(contentsOf: newCars)
@@ -372,6 +376,9 @@ final class TrafficDirector {
             }
         }
 
+        // Continuous Anti-Wall Deconfliction: guarantees at least ONE clean passable lane ALWAYS stays open!
+        preventFourLaneWalls(dt: dt, playerSpeedMPS: playerSpeedMPS)
+
         // 4. Anticipatory Doppler, Collision & Clean-Cut / Close-Call / Thread-the-Needle Detection
         let playerHalfW = playerCar.hitboxHalfWidth
         let playerHalfL = playerCar.hitboxHalfLength
@@ -499,7 +506,7 @@ final class TrafficDirector {
         var kept: [TrafficCarState] = []
         kept.reserveCapacity(cars.count)
         for car in cars {
-            if car.posZ > 36.0 || car.posZ < -430.0 {
+            if car.posZ > 36.0 || car.posZ < -560.0 {
                 result.removedCarIDs.append(car.id)
             } else {
                 kept.append(car)
@@ -585,15 +592,7 @@ final class TrafficDirector {
     private func advancePacingPhase() {
         switch mode {
         case .light:
-            if pacingPhase == .sprintPatch {
-                pacingPhase = .weaveCluster
-                phaseTimeRemaining = Float.random(in: 3.0...4.5)
-            } else {
-                pacingPhase = .sprintPatch
-                phaseTimeRemaining = Float.random(in: 6.5...9.5)
-            }
-        case .balanced:
-            // Signature RUSH rhythm: truly open 3.8–5.4s full-throttle sprints alternating with 5.5–7.5s weave clusters!
+            // Former RUSH rhythm: open 3.8–5.4s full-throttle sprints alternating with 5.5–7.5s weave clusters
             if pacingPhase == .sprintPatch {
                 pacingPhase = .weaveCluster
                 phaseTimeRemaining = Float.random(in: 5.5...7.5)
@@ -601,13 +600,23 @@ final class TrafficDirector {
                 pacingPhase = .sprintPatch
                 phaseTimeRemaining = Float.random(in: 3.8...5.4)
             }
-        case .heavy:
+        case .balanced:
+            // Former HEAVY rhythm: dense packs with brief 1.5–2.4s breathers
             if pacingPhase == .sprintPatch {
                 pacingPhase = .weaveCluster
                 phaseTimeRemaining = Float.random(in: 7.0...10.0)
             } else {
                 pacingPhase = .sprintPatch
                 phaseTimeRemaining = Float.random(in: 1.5...2.4)
+            }
+        case .heavy:
+            // NEW HEAVY: relentless thick expressway packs with guaranteed passable corridor!
+            if pacingPhase == .sprintPatch {
+                pacingPhase = .weaveCluster
+                phaseTimeRemaining = Float.random(in: 9.0...13.5)
+            } else {
+                pacingPhase = .sprintPatch
+                phaseTimeRemaining = Float.random(in: 0.8...1.4)
             }
         }
     }
@@ -616,34 +625,49 @@ final class TrafficDirector {
         let speedBonus = max(0, (playerSpeedMPS - 45.0) * 0.48)
         switch (mode, pacingPhase) {
         case (.light, .sprintPatch):
-            return Float.random(in: 180...270) + speedBonus * 1.2
-        case (.light, .weaveCluster):
-            return Float.random(in: 105...150) + speedBonus * 0.9
-        case (.balanced, .sprintPatch):
-            // Genuinely open highway stretch to drop the hammer and hit 330+ km/h!
             return Float.random(in: 185...265) + speedBonus * 1.15
-        case (.balanced, .weaveCluster):
+        case (.light, .weaveCluster):
             return Float.random(in: 66...96) + speedBonus * 0.72
-        case (.heavy, .sprintPatch):
+        case (.balanced, .sprintPatch):
             return Float.random(in: 85...120) + speedBonus * 0.75
-        case (.heavy, .weaveCluster):
+        case (.balanced, .weaveCluster):
             return Float.random(in: 48...74) + speedBonus * 0.58
+        case (.heavy, .sprintPatch):
+            return Float.random(in: 56...80) + speedBonus * 0.62
+        case (.heavy, .weaveCluster):
+            return Float.random(in: 36...56) + speedBonus * 0.50
         }
     }
 
     private func spawnWave(atBaseZ baseZ: Float, playerSpeedMPS: Float, forceSparse: Bool) -> [TrafficCarState] {
-        // In weave clusters, restrict corridor jumps to <= 1 lane (always cleanly weaveable at 340 km/h!)
-        let maxJump = (pacingPhase == .weaveCluster) ? 1 : 2
-        let candidateOpenLanes = (0..<HighwayLayout.laneCount).filter { abs($0 - lastOpenLane) <= maxJump }
-        let openLane = candidateOpenLanes.randomElement() ?? Int.random(in: 0..<HighwayLayout.laneCount)
-
         // Dynamic arrival-time (TTA) validation against actual furthest-ahead active car at CURRENT player speed!
         let clusterKmh: Float = Float.random(in: 102...126)
         let clusterSpeedMPS = clusterKmh / 3.6
         let closingSpeed = max(playerSpeedMPS - clusterSpeedMPS, 10.0)
         let newWaveTTA = -baseZ / closingSpeed
+
+        let sameLaneClearance: Float = 28.0 + max(0, playerSpeedMPS - 40.0) * 0.24
+        let wallWindowZ: Float = 28.0 + max(0, playerSpeedMPS - 40.0) * 0.28
+
+        // In weave clusters, restrict corridor jumps to <= 1 lane (always cleanly weaveable even at 580 km/h!)
+        let maxJump = (pacingPhase == .weaveCluster) ? 1 : 2
+        let reachableLanes = (0..<HighwayLayout.laneCount).filter { abs($0 - lastOpenLane) <= maxJump }
+        // Prefer an open lane that is genuinely clear both NOW and at predicted player arrival!
+        let cleanReachable = reachableLanes.filter { lane in
+            isCorridorClearForArrival(
+                openLane: lane,
+                waveZ: baseZ,
+                waveSpeedMPS: clusterSpeedMPS,
+                playerSpeedMPS: playerSpeedMPS,
+                wallWindowZ: wallWindowZ
+            )
+        }
+        let openLane = cleanReachable.randomElement()
+            ?? reachableLanes.randomElement()
+            ?? Int.random(in: 0..<HighwayLayout.laneCount)
+
         let lanesToMove = abs(openLane - lastOpenLane)
-        let minTimeNeeded: Float = Float(lanesToMove) * 0.42 + 0.32
+        let minTimeNeeded: Float = Float(lanesToMove) * 0.38 + (mode == .heavy ? 0.26 : 0.32)
 
         if let furthestAheadCar = cars.filter({ $0.posZ < 0 }).min(by: { $0.posZ < $1.posZ }) {
             let prevClosing = max(playerSpeedMPS - furthestAheadCar.speedMPS, 10.0)
@@ -656,15 +680,15 @@ final class TrafficDirector {
         let count: Int
         if forceSparse {
             switch mode {
-            case .light:    count = Float.random(in: 0...1) < 0.45 ? 1 : 0
-            case .balanced: count = Float.random(in: 0...1) < 0.55 ? 1 : 0  // Truly open sprint patches!
-            case .heavy:    count = Int.random(in: 1...2)
+            case .light:    count = Float.random(in: 0...1) < 0.55 ? 1 : 0
+            case .balanced: count = Int.random(in: 1...2)
+            case .heavy:    count = 2
             }
         } else {
             switch mode {
-            case .light:    count = Int.random(in: 1...2)
-            case .balanced: count = Float.random(in: 0...1) < 0.54 ? 3 : 2
-            case .heavy:    count = Float.random(in: 0...1) < 0.72 ? 3 : 2
+            case .light:    count = Float.random(in: 0...1) < 0.54 ? 3 : 2
+            case .balanced: count = Float.random(in: 0...1) < 0.72 ? 3 : 2
+            case .heavy:    count = Float.random(in: 0...1) < 0.88 ? 3 : 2
             }
         }
         guard count > 0 else { return [] }
@@ -673,20 +697,14 @@ final class TrafficDirector {
         availableLanes.shuffle()
         let chosenLanes = Array(availableLanes.prefix(count))
 
-        let sameLaneClearance: Float = 30.0 + max(0, playerSpeedMPS - 40.0) * 0.25
-        let wallWindowZ: Float = 26.0 + max(0, playerSpeedMPS - 40.0) * 0.28
-
         var spawned: [TrafficCarState] = []
 
         for (idx, lane) in chosenLanes.enumerated() {
-            // Bounded stagger (±11m max) so formations stay tight and never bleed into adjacent waves
-            let stagger = (idx == 0) ? 0.0 : Float.random(in: -11.0...11.0)
+            // Bounded stagger (±10m max) so formations stay crisp and never bleed into adjacent waves
+            let stagger = (idx == 0) ? 0.0 : Float.random(in: -10.0...10.0)
             let z = baseZ + stagger
 
             if !isLaneClear(lane: lane, nearZ: z, clearance: sameLaneClearance) {
-                continue
-            }
-            if !isLaneClear(lane: openLane, nearZ: z, clearance: wallWindowZ) {
                 continue
             }
 
@@ -696,9 +714,14 @@ final class TrafficDirector {
             if forceSparse {
                 speed = soloLaneSpeedMPS(lane: lane, type: type)
             } else {
-                let laneDelta = Float(3 - lane) * 2.2 + Float.random(in: -1.4...1.4)
+                let laneDelta = Float(3 - lane) * 2.0 + Float.random(in: -1.2...1.2)
                 let capKmh: Float = (type == .truck) ? 104.0 : 148.0
                 speed = min(clusterKmh + laneDelta, capKmh) / 3.6
+            }
+
+            // Hard Anti-Wall Guard: verify this spawn leaves at least ONE full lane open both now AND at arrival!
+            if !wouldLeaveOpenLane(addingLane: lane, atZ: z, speedMPS: speed, playerSpeedMPS: playerSpeedMPS, wallWindowZ: wallWindowZ) {
+                continue
             }
 
             let color = (type == .truck)
@@ -725,6 +748,108 @@ final class TrafficDirector {
         }
 
         return spawned
+    }
+
+    private func isCorridorClearForArrival(
+        openLane: Int,
+        waveZ: Float,
+        waveSpeedMPS: Float,
+        playerSpeedMPS: Float,
+        wallWindowZ: Float
+    ) -> Bool {
+        let closing = max(playerSpeedMPS - waveSpeedMPS, 12.0)
+        let tta = min(6.0, max(0.0, -waveZ / closing))
+        for c in cars where !c.isWrecked {
+            guard c.laneIndex == openLane || c.targetLaneIndex == openLane else { continue }
+            if abs(c.posZ - waveZ) < wallWindowZ {
+                return false
+            }
+            // Also check predicted Z separation when the player reaches the wave!
+            let predDeltaZ = (c.posZ - waveZ) + (waveSpeedMPS - c.speedMPS) * tta
+            if abs(predDeltaZ) < wallWindowZ * 0.92 {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func wouldLeaveOpenLane(
+        addingLane: Int,
+        atZ z: Float,
+        speedMPS: Float,
+        playerSpeedMPS: Float,
+        wallWindowZ: Float
+    ) -> Bool {
+        let closing = max(playerSpeedMPS - speedMPS, 12.0)
+        let tta = min(6.0, max(0.0, -z / closing))
+
+        var occupiedNow = Set<Int>([addingLane])
+        var occupiedAtArrival = Set<Int>([addingLane])
+
+        for c in cars where !c.isWrecked {
+            if abs(c.posZ - z) < wallWindowZ {
+                occupiedNow.insert(c.laneIndex)
+                occupiedNow.insert(c.targetLaneIndex)
+            }
+            let predDeltaZ = (c.posZ - z) + (speedMPS - c.speedMPS) * tta
+            if abs(predDeltaZ) < wallWindowZ * 0.92 {
+                occupiedAtArrival.insert(c.laneIndex)
+                occupiedAtArrival.insert(c.targetLaneIndex)
+            }
+        }
+
+        return occupiedNow.count < HighwayLayout.laneCount
+            && occupiedAtArrival.count < HighwayLayout.laneCount
+    }
+
+    /// Continuous safety valve: if speed drift ever brings 4 non-wrecked cars across all 4 lanes
+    /// into the same Z band ahead of the player, gently separate one lane so a passable gap ALWAYS exists.
+    private func preventFourLaneWalls(dt: Float, playerSpeedMPS: Float) {
+        let blockBand: Float = max(24.0, 18.0 + max(0, playerSpeedMPS - 45.0) * 0.22)
+        let count = cars.count
+        guard count >= HighwayLayout.laneCount else { return }
+
+        for i in 0..<count {
+            guard !cars[i].isWrecked, cars[i].posZ < -6.0, cars[i].posZ > -440.0 else { continue }
+            let refZ = cars[i].posZ
+            var occupied = Set<Int>()
+            var clusterIndices: [Int] = []
+            clusterIndices.reserveCapacity(6)
+
+            for j in 0..<count {
+                guard !cars[j].isWrecked else { continue }
+                if abs(cars[j].posZ - refZ) < blockBand {
+                    occupied.insert(cars[j].laneIndex)
+                    occupied.insert(cars[j].targetLaneIndex)
+                    clusterIndices.append(j)
+                }
+            }
+
+            if occupied.count >= HighwayLayout.laneCount {
+                // First cancel any telegraphed lane change that hasn't started moving yet!
+                var abortedShift = false
+                for idx in clusterIndices {
+                    if cars[idx].targetLaneIndex != cars[idx].laneIndex && cars[idx].laneChangeTimer > 0 {
+                        cars[idx].targetLaneIndex = cars[idx].laneIndex
+                        cars[idx].blinkerDirection = 0
+                        cars[idx].laneChangeTimer = 0
+                        abortedShift = true
+                    }
+                }
+                if abortedShift { continue }
+
+                // Separate the rearmost car (closest to player) gently backward and the frontmost car slightly forward
+                if let rearIdx = clusterIndices.max(by: { cars[$0].posZ < cars[$1].posZ }) {
+                    cars[rearIdx].speedMPS = max(18.0, cars[rearIdx].speedMPS - 9.0 * dt)
+                    cars[rearIdx].isBraking = true
+                }
+                if let frontIdx = clusterIndices.min(by: { cars[$0].posZ < cars[$1].posZ }),
+                   closestCarAheadInLane(forIndex: frontIdx) == nil {
+                    let cap: Float = (cars[frontIdx].type == .truck) ? 31.0 : 44.0
+                    cars[frontIdx].speedMPS = min(cap, cars[frontIdx].speedMPS + 4.5 * dt)
+                }
+            }
+        }
     }
 
     private func isLaneClear(lane: Int, nearZ z: Float, clearance: Float) -> Bool {
@@ -833,9 +958,9 @@ final class TrafficDirector {
 
         let changeRate: Float
         switch mode {
-        case .light:    changeRate = 0.015
-        case .balanced: changeRate = 0.045
-        case .heavy:    changeRate = 0.070
+        case .light:    changeRate = 0.045
+        case .balanced: changeRate = 0.068
+        case .heavy:    changeRate = 0.085
         }
         guard Float.random(in: 0...1) < changeRate * dt else { return }
 
@@ -844,15 +969,23 @@ final class TrafficDirector {
         guard candidate >= 0 && candidate < HighwayLayout.laneCount else { return }
 
         let z = cars[i].posZ
-        guard isLaneClear(lane: candidate, nearZ: z, clearance: 36.0) else { return }
-        var occupiedAfterShift = Set<Int>([candidate])
-        for (j, other) in cars.enumerated() where j != i {
-            if abs(other.posZ - z) < 34.0 {
-                occupiedAfterShift.insert(other.laneIndex)
-                occupiedAfterShift.insert(other.targetLaneIndex)
+        let wallBand: Float = max(38.0, 26.0 + max(0, playerSpeedMPS - 40.0) * 0.28)
+        guard isLaneClear(lane: candidate, nearZ: z, clearance: wallBand) else { return }
+        var occupiedNow = Set<Int>([candidate])
+        var occupiedFuture = Set<Int>([candidate])
+        let mySpeed = cars[i].speedMPS
+        for (j, other) in cars.enumerated() where j != i && !other.isWrecked {
+            if abs(other.posZ - z) < wallBand {
+                occupiedNow.insert(other.laneIndex)
+                occupiedNow.insert(other.targetLaneIndex)
+            }
+            let predDelta = (other.posZ - z) + (mySpeed - other.speedMPS) * 2.5
+            if abs(predDelta) < wallBand {
+                occupiedFuture.insert(other.laneIndex)
+                occupiedFuture.insert(other.targetLaneIndex)
             }
         }
-        if occupiedAfterShift.count >= HighwayLayout.laneCount { return }
+        if occupiedNow.count >= HighwayLayout.laneCount || occupiedFuture.count >= HighwayLayout.laneCount { return }
 
         cars[i].targetLaneIndex = candidate
         cars[i].blinkerDirection = dir

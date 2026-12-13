@@ -176,7 +176,7 @@ final class ModelLoader {
         guard !already else { return }
 
         let allNames = [
-            "car_m5", "car_hypercar", "car_suv",
+            "car_raptor", "car_hypercar", "car_megacar",
             "traffic_sedan", "traffic_coupe", "traffic_suv", "traffic_truck"
         ]
         for name in allNames {
@@ -304,11 +304,12 @@ final class ModelLoader {
             wheelSpinNodes.append(spinPivot)
         }
 
-        // Exhaust flame cones on player cars
+        // Exhaust flame cones on player cars (blue-white jet afterburner on Megacar!)
         var flameNodes: [SCNNode] = []
+        let isBlueJet = modelName.contains("megacar")
         if isPlayer, let tips = meta?.exhaust_tips, !tips.isEmpty {
             for tip in tips where tip.count == 3 {
-                let flame = makeExhaustFlameNode()
+                let flame = makeExhaustFlameNode(isBlueAfterburner: isBlueJet)
                 flame.position = SCNVector3(tip[0], tip[1], tip[2] + 0.08)
                 bodyTiltNode.addChildNode(flame)
                 flameNodes.append(flame)
@@ -356,12 +357,12 @@ final class ModelLoader {
         var cockpit: CockpitRig?
         if isPlayer && includeCockpit {
             let carID: String
-            if modelName.contains("hypercar") {
-                carID = "hypercar"
-            } else if modelName.contains("suv") {
-                carID = "suv"
+            if modelName.contains("megacar") {
+                carID = "megacar"
+            } else if modelName.contains("raptor") {
+                carID = "raptor"
             } else {
-                carID = "m5"
+                carID = "hypercar"
             }
             let rig = CockpitRig(carID: carID)
             bodyTiltNode.addChildNode(rig.rootNode)
@@ -506,21 +507,25 @@ final class ModelLoader {
         }
     }
 
-    private func makeExhaustFlameNode() -> SCNNode {
-        let outerCone = SCNCone(topRadius: 0.005, bottomRadius: 0.075, height: 0.48)
+    private func makeExhaustFlameNode(isBlueAfterburner: Bool) -> SCNNode {
+        let outerCone = SCNCone(topRadius: 0.005, bottomRadius: isBlueAfterburner ? 0.082 : 0.075, height: isBlueAfterburner ? 0.58 : 0.48)
         outerCone.radialSegmentCount = 10
         let outerMat = SCNMaterial()
         outerMat.lightingModel = .constant
-        outerMat.diffuse.contents = UIColor(red: 1.0, green: 0.48, blue: 0.12, alpha: 0.92)
+        outerMat.diffuse.contents = isBlueAfterburner
+            ? UIColor(red: 0.24, green: 0.62, blue: 1.0, alpha: 0.94)
+            : UIColor(red: 1.0, green: 0.48, blue: 0.12, alpha: 0.92)
         outerMat.blendMode = .add
         outerMat.writesToDepthBuffer = false
         outerCone.materials = [outerMat]
 
-        let innerCone = SCNCone(topRadius: 0.003, bottomRadius: 0.042, height: 0.30)
+        let innerCone = SCNCone(topRadius: 0.003, bottomRadius: 0.044, height: isBlueAfterburner ? 0.38 : 0.30)
         innerCone.radialSegmentCount = 8
         let innerMat = SCNMaterial()
         innerMat.lightingModel = .constant
-        innerMat.diffuse.contents = UIColor(red: 0.55, green: 0.82, blue: 1.0, alpha: 0.95)
+        innerMat.diffuse.contents = isBlueAfterburner
+            ? UIColor(red: 0.86, green: 0.96, blue: 1.0, alpha: 0.98)
+            : UIColor(red: 0.55, green: 0.82, blue: 1.0, alpha: 0.95)
         innerMat.blendMode = .add
         innerMat.writesToDepthBuffer = false
         innerCone.materials = [innerMat]

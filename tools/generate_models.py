@@ -12,8 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools.models_gen.car_hypercar import build_car_hypercar
-from tools.models_gen.car_m5 import build_car_m5
-from tools.models_gen.car_suv import build_car_suv
+from tools.models_gen.car_megacar import build_car_megacar
+from tools.models_gen.car_raptor import build_car_raptor
 from tools.models_gen.traffic_cars import build_all_traffic
 
 
@@ -26,9 +26,9 @@ def main() -> None:
     backup_dir: Path | None = None
     try:
         metadata: dict[str, dict] = {}
-        metadata["car_m5"] = build_car_m5(staging_dir)
+        metadata["car_raptor"] = build_car_raptor(staging_dir)
         metadata["car_hypercar"] = build_car_hypercar(staging_dir)
-        metadata["car_suv"] = build_car_suv(staging_dir)
+        metadata["car_megacar"] = build_car_megacar(staging_dir)
         metadata.update(build_all_traffic(staging_dir))
 
         # Normalize dimensions schema to simple {length, width, height} floats for Swift Codable!

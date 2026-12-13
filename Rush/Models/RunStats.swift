@@ -9,7 +9,14 @@ struct CalloutEvent: Identifiable, Equatable {
     let createdAt: TimeInterval
 }
 
+final class RunOverlayState: ObservableObject {
+    @Published var isPaused: Bool = false
+    @Published var isGameOver: Bool = false
+}
+
 final class RunHUDState: ObservableObject {
+    let overlay = RunOverlayState()
+
     @Published var speedKmh: Int = 0
     @Published var rpmNormalized: Double = 0.12     // 0.0 ... 1.0
     @Published var rpmValue: Int = 900
@@ -40,9 +47,25 @@ final class RunHUDState: ObservableObject {
     @Published var bestCombo: Int = 0
     @Published var activeCallout: CalloutEvent?
 
-    @Published var isPaused: Bool = false
-    @Published var isGameOver: Bool = false
     @Published var isNewBest: Bool = false
+
+    var isPaused: Bool {
+        get { overlay.isPaused }
+        set {
+            if overlay.isPaused != newValue {
+                overlay.isPaused = newValue
+            }
+        }
+    }
+
+    var isGameOver: Bool {
+        get { overlay.isGameOver }
+        set {
+            if overlay.isGameOver != newValue {
+                overlay.isGameOver = newValue
+            }
+        }
+    }
 
     // High score storage per traffic mode
     static func bestScore(for mode: TrafficMode) -> Int {

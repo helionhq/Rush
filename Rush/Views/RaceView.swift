@@ -1,14 +1,35 @@
 import SceneKit
 import SwiftUI
 
+private final class RaceSessionHolder: ObservableObject {
+    let hud = RunHUDState()
+}
+
 struct RaceView: View {
     @ObservedObject var settings: GameSettings
-    @StateObject private var hud = RunHUDState()
+    let onExitToGarage: () -> Void
+    @StateObject private var session = RaceSessionHolder()
+
+    var body: some View {
+        RaceContentView(
+            settings: settings,
+            hud: session.hud,
+            overlay: session.hud.overlay,
+            onExitToGarage: onExitToGarage
+        )
+    }
+}
+
+private struct RaceContentView: View {
+    @ObservedObject var settings: GameSettings
+    let hud: RunHUDState
+    @ObservedObject var overlay: RunOverlayState
+    let onExitToGarage: () -> Void
+
     @State private var controller: HighwaySceneController?
     @State private var showSettings = false
+    @State private var isExiting = false
     @Environment(\.scenePhase) private var scenePhase
-
-    let onExitToGarage: () -> Void
 
     var body: some View {
         ZStack {
@@ -20,27 +41,13 @@ struct RaceView: View {
                 Color.black.ignoresSafeArea()
             }
 
-            // 2. Subtle Peripheral High-Speed Air Wisps (> 235 km/h, outer edges only)
-            if hud.speedLineIntensity > 0.02 {
-                SpeedLinesOverlay(intensity: hud.speedLineIntensity)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-
-            // 3. Collision Impact Edge Vignette Flash
-            if hud.damageFlashAlpha > 0.01 {
-                RadialGradient(
-                    colors: [.clear, .clear, Color.red.opacity(hud.damageFlashAlpha * 0.58)],
-                    center: .center,
-                    startRadius: 150,
-                    endRadius: 520
-                )
+            // 2. Peripheral High-Speed Air Wisps & Collision Vignette (isolated from button tree!)
+            RaceEffectsOverlayView(hud: hud)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-            }
 
-            // 4. Clean iOS 26 Liquid Glass HUD + Multi-Touch Controls
-            if !hud.isGameOver {
+            // 3. Clean iOS 26 Liquid Glass HUD + Multi-Touch Controls
+            if !overlay.isGameOver {
                 GeometryReader { geo in
                     let isCompact = geo.size.width < 740
                     VStack(spacing: 0) {
@@ -53,13 +60,13 @@ struct RaceView: View {
                 }
             }
 
-            // 5. Pause Overlay
-            if hud.isPaused && !hud.isGameOver {
+            // 4. Pause Overlay
+            if overlay.isPaused && !overlay.isGameOver {
                 pauseOverlay
             }
 
-            // 6. Game Over Summary Overlay
-            if hud.isGameOver {
+            // 5. Game Over Summary Overlay
+            if overlay.isGameOver {
                 GameOverView(
                     hud: hud,
                     car: settings.selectedCar,
@@ -68,8 +75,7 @@ struct RaceView: View {
                         controller?.startNewRun()
                     },
                     onGarage: {
-                        controller?.stopSession()
-                        onExitToGarage()
+                        exitToGarage()
                     }
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -77,12 +83,12 @@ struct RaceView: View {
         }
         .defersSystemGestures(on: .all)
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase != .active && !hud.isGameOver && !hud.isPaused {
+            if newPhase != .active && !overlay.isGameOver && !overlay.isPaused {
                 controller?.pauseRun()
             }
         }
         .onAppear {
-            if controller == nil {
+            if controller == nil && !isExiting {
                 let ctrl = HighwaySceneController(settings: settings, hud: hud)
                 controller = ctrl
                 ctrl.startNewRun()
@@ -90,14 +96,23 @@ struct RaceView: View {
         }
         .onDisappear {
             controller?.stopSession()
+            controller = nil
         }
         .sheet(isPresented: $showSettings, onDismiss: {
-            if let ctrl = controller, !hud.isPaused {
+            if let ctrl = controller, !overlay.isPaused {
                 ctrl.resumeRun()
             }
         }) {
             SettingsSheetView(settings: settings)
         }
+    }
+
+    private func exitToGarage() {
+        guard !isExiting else { return }
+        isExiting = true
+        controller?.stopSession()
+        controller = nil
+        onExitToGarage()
     }
 
     // MARK: - Top Liquid Glass HUD Bar (Unobstructed Center Windshield!)
@@ -111,9 +126,10 @@ struct RaceView: View {
                         controller?.pauseRun()
                     } label: {
                         Image(systemName: "pause.fill")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 42, height: 42)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.clear.interactive(), in: .circle)
@@ -125,124 +141,28 @@ struct RaceView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: settings.cameraPreset.symbolName)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                             Text(settings.cameraPreset.shortLabel)
-                                .font(.system(size: 10.5, weight: .heavy))
+                                .font(.system(size: 11, weight: .heavy))
                                 .tracking(0.9)
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
+                        .padding(.horizontal, 14)
+                        .frame(height: 42)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.clear.interactive(), in: .capsule)
 
-                    // Compact Lives Pill
-                    HStack(spacing: 4) {
-                        ForEach(0..<hud.maxLives, id: \.self) { idx in
-                            let alive = idx < hud.livesRemaining
-                            Image(systemName: alive ? "heart.fill" : "heart")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(
-                                    alive
-                                        ? Color(red: 1.0, green: 0.24, blue: 0.30)
-                                        : Color.white.opacity(0.24)
-                                )
-                                .scaleEffect(alive ? 1.0 : 0.86)
-                                .animation(.spring(response: 0.25), value: hud.livesRemaining)
-                        }
-                    }
-                    .padding(.horizontal, 11)
-                    .frame(height: 36)
-                    .glassEffect(
-                        hud.isInvulnerable
-                            ? .clear.tint(Color(red: 1.0, green: 0.74, blue: 0.18).opacity(0.32))
-                            : .clear,
-                        in: .capsule
-                    )
+                    RaceLivesPillView(hud: hud)
                 }
             }
 
             Spacer()
 
-            // Right: Score + Combo + Distance + Non-Blocking Pass Toast docked cleanly underneath!
-            GlassEffectContainer(spacing: 8) {
-                VStack(alignment: .trailing, spacing: 6) {
-                    VStack(alignment: .trailing, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            if hud.comboCount > 0 {
-                                Text(String(format: "x%.2f", hud.comboMultiplier))
-                                    .font(.system(size: 11, weight: .black, design: .monospaced))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(red: 1.0, green: 0.78, blue: 0.22), in: Capsule())
-                            }
-
-                            Text("\(hud.score.formatted())")
-                                .font(.system(size: isCompact ? 20 : 23, weight: .heavy, design: .monospaced))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .foregroundStyle(.white)
-                        }
-
-                        if hud.comboCount > 0 {
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.18))
-                                Capsule()
-                                    .fill(Color(red: 1.0, green: 0.68, blue: 0.18))
-                                    .frame(width: max(4, 96 * CGFloat(hud.comboTimeRemaining)))
-                            }
-                            .frame(width: 96, height: 3)
-                        }
-
-                        HStack(spacing: 6) {
-                            Text(String(format: "%.2f KM", hud.distanceKm))
-                            Text("•")
-                                .foregroundStyle(.white.opacity(0.35))
-                            Text(hud.activeTrafficMode.title)
-                                .foregroundStyle(.white.opacity(0.86))
-                        }
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.68))
-                    }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 7)
-                    .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                    // Compact Non-Blocking Pass Callout tucked neatly below top-right score (NEVER blocks road!)
-                    if let callout = hud.activeCallout {
-                        compactCalloutPill(callout)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
+            // Right: Score + Combo + Distance + Non-Blocking Pass Toast (isolated 60Hz subview!)
+            RaceScorePanelView(hud: hud, isCompact: isCompact)
         }
-    }
-
-    private func compactCalloutPill(_ callout: CalloutEvent) -> some View {
-        let accent = Color(
-            red: Double((callout.accentHex >> 16) & 0xFF) / 255.0,
-            green: Double((callout.accentHex >> 8) & 0xFF) / 255.0,
-            blue: Double(callout.accentHex & 0xFF) / 255.0
-        )
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(accent)
-                .frame(width: 6, height: 6)
-            Text(callout.title)
-                .font(.system(size: 10, weight: .black))
-                .tracking(1.0)
-                .foregroundStyle(.white)
-            Text("+\(callout.points)")
-                .font(.system(size: 11, weight: .black, design: .monospaced))
-                .foregroundStyle(accent)
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 5)
-        .glassEffect(.clear.tint(accent.opacity(0.24)), in: .capsule)
-        .transition(.move(edge: .top).combined(with: .opacity))
-        .id(callout.id)
     }
 
     // MARK: - Bottom Liquid Glass Controls & Telemetry
@@ -257,8 +177,8 @@ struct RaceView: View {
 
             Spacer(minLength: 4)
 
-            // CENTER: Low-Profile Liquid Glass Speedometer (slim in Cockpit POV so 3D wheel stays framed!)
-            telemetryCluster(isCompact: isCompact, slimForCockpit: isCockpit)
+            // CENTER: Low-Profile Liquid Glass Speedometer (isolated 60Hz subview!)
+            RaceTelemetryClusterView(hud: hud, isCompact: isCompact, slimForCockpit: isCockpit)
 
             Spacer(minLength: 4)
 
@@ -298,78 +218,6 @@ struct RaceView: View {
         }
     }
 
-    private func telemetryCluster(isCompact: Bool, slimForCockpit: Bool) -> some View {
-        VStack(spacing: slimForCockpit ? 3 : 5) {
-            if slimForCockpit {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.16))
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.25, green: 0.90, blue: 0.56),
-                                        Color(red: 1.0, green: 0.68, blue: 0.14),
-                                        Color(red: 1.0, green: 0.20, blue: 0.24)
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: max(4, g.size.width * CGFloat(hud.rpmNormalized)))
-                    }
-                }
-                .frame(width: isCompact ? 114 : 138, height: 3.5)
-            } else {
-                HStack(spacing: isCompact ? 2 : 2.5) {
-                    ForEach(0..<16, id: \.self) { seg in
-                        let threshold = Double(seg) / 16.0
-                        let lit = hud.rpmNormalized >= threshold
-                        let segColor: Color = {
-                            if seg >= 13 { return Color(red: 1.0, green: 0.18, blue: 0.24) }
-                            if seg >= 9  { return Color(red: 1.0, green: 0.64, blue: 0.14) }
-                            return Color(red: 0.24, green: 0.90, blue: 0.56)
-                        }()
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(lit ? segColor : Color.white.opacity(0.16))
-                            .frame(width: isCompact ? 7.5 : 9.5, height: seg >= 13 ? 7 : 5.5)
-                    }
-                }
-                .drawingGroup()
-            }
-
-            HStack(alignment: .center, spacing: isCompact ? 8 : 10) {
-                Text("\(hud.gear)")
-                    .font(.system(size: slimForCockpit ? (isCompact ? 18 : 21) : (isCompact ? 21 : 25), weight: .black, design: .rounded))
-                    .italic()
-                    .foregroundStyle(
-                        hud.isShifting
-                            ? Color(red: 1.0, green: 0.78, blue: 0.24)
-                            : (hud.isRedline ? Color(red: 1.0, green: 0.22, blue: 0.28) : .white)
-                    )
-                    .frame(width: slimForCockpit ? 30 : 38, height: slimForCockpit ? 30 : 38)
-                    .background(hud.isShifting ? Color.white.opacity(0.22) : Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(hud.speedKmh)")
-                        .font(.system(size: slimForCockpit ? (isCompact ? 24 : 28) : (isCompact ? 28 : 34), weight: .black, design: .rounded))
-                        .italic()
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(.white)
-                        .frame(minWidth: slimForCockpit ? 58 : 74, alignment: .leading)
-                    Text("KM/H")
-                        .font(.system(size: 8.5, weight: .heavy))
-                        .tracking(0.8)
-                        .foregroundStyle(.white.opacity(0.62))
-                }
-            }
-        }
-        .padding(.horizontal, slimForCockpit ? 12 : 14)
-        .padding(.vertical, slimForCockpit ? 6 : 8)
-        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
     private func pedalControls(isCompact: Bool) -> some View {
         GlassEffectContainer(spacing: 10) {
             VStack(alignment: .trailing, spacing: isCompact ? 6 : 8) {
@@ -379,10 +227,11 @@ struct RaceView: View {
                             controller?.requestShiftDown()
                         } label: {
                             Text("− GEAR")
-                                .font(.system(size: isCompact ? 9.5 : 10.5, weight: .black))
+                                .font(.system(size: isCompact ? 10 : 11, weight: .black))
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, isCompact ? 10 : 12)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, isCompact ? 12 : 14)
+                                .padding(.vertical, 9)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.clear.interactive(), in: .capsule)
@@ -391,10 +240,11 @@ struct RaceView: View {
                             controller?.requestShiftUp()
                         } label: {
                             Text("+ GEAR")
-                                .font(.system(size: isCompact ? 9.5 : 10.5, weight: .black))
+                                .font(.system(size: isCompact ? 10 : 11, weight: .black))
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, isCompact ? 10 : 12)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, isCompact ? 12 : 14)
+                                .padding(.vertical, 9)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.tint(Color(red: 0.96, green: 0.56, blue: 0.12)).interactive(), in: .capsule)
@@ -496,11 +346,10 @@ struct RaceView: View {
                             showSettings = true
                         }
                         pauseButton(title: "GARAGE", accent: false) {
-                            controller?.stopSession()
-                            onExitToGarage()
+                            exitToGarage()
                         }
                     }
-                    .frame(width: 244)
+                    .frame(width: 248)
                 }
             }
             .padding(26)
@@ -515,7 +364,8 @@ struct RaceView: View {
                 .tracking(1.4)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .frame(height: 44)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .glassEffect(
@@ -524,6 +374,216 @@ struct RaceView: View {
                 : .clear.interactive(),
             in: .capsule
         )
+    }
+}
+
+// MARK: - Isolated High-Frequency HUD Subviews (Prevents 60Hz Button Tree Invalidations!)
+
+private struct RaceEffectsOverlayView: View {
+    @ObservedObject var hud: RunHUDState
+
+    var body: some View {
+        ZStack {
+            if hud.speedLineIntensity > 0.02 {
+                SpeedLinesOverlay(intensity: hud.speedLineIntensity)
+            }
+            if hud.damageFlashAlpha > 0.01 {
+                RadialGradient(
+                    colors: [.clear, .clear, Color.red.opacity(hud.damageFlashAlpha * 0.58)],
+                    center: .center,
+                    startRadius: 150,
+                    endRadius: 520
+                )
+            }
+        }
+    }
+}
+
+private struct RaceLivesPillView: View {
+    @ObservedObject var hud: RunHUDState
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<hud.maxLives, id: \.self) { idx in
+                let alive = idx < hud.livesRemaining
+                Image(systemName: alive ? "heart.fill" : "heart")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(
+                        alive
+                            ? Color(red: 1.0, green: 0.24, blue: 0.30)
+                            : Color.white.opacity(0.24)
+                    )
+                    .scaleEffect(alive ? 1.0 : 0.86)
+                    .animation(.spring(response: 0.25), value: hud.livesRemaining)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+        .glassEffect(
+            hud.isInvulnerable
+                ? .clear.tint(Color(red: 1.0, green: 0.74, blue: 0.18).opacity(0.32))
+                : .clear,
+            in: .capsule
+        )
+    }
+}
+
+private struct RaceScorePanelView: View {
+    @ObservedObject var hud: RunHUDState
+    let isCompact: Bool
+
+    var body: some View {
+        GlassEffectContainer(spacing: 8) {
+            VStack(alignment: .trailing, spacing: 6) {
+                VStack(alignment: .trailing, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        if hud.comboCount > 0 {
+                            Text(String(format: "x%.2f", hud.comboMultiplier))
+                                .font(.system(size: 11, weight: .black, design: .monospaced))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color(red: 1.0, green: 0.78, blue: 0.22), in: Capsule())
+                        }
+
+                        Text("\(hud.score.formatted())")
+                            .font(.system(size: isCompact ? 20 : 23, weight: .heavy, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
+
+                    if hud.comboCount > 0 {
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.18))
+                            Capsule()
+                                .fill(Color(red: 1.0, green: 0.68, blue: 0.18))
+                                .frame(width: max(4, 96 * CGFloat(hud.comboTimeRemaining)))
+                        }
+                        .frame(width: 96, height: 3)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(String(format: "%.2f KM", hud.distanceKm))
+                        Text("•")
+                            .foregroundStyle(.white.opacity(0.35))
+                        Text(hud.activeTrafficMode.title)
+                            .foregroundStyle(.white.opacity(0.86))
+                    }
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.68))
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                if let callout = hud.activeCallout {
+                    compactCalloutPill(callout)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private func compactCalloutPill(_ callout: CalloutEvent) -> some View {
+        let accent = Color(
+            red: Double((callout.accentHex >> 16) & 0xFF) / 255.0,
+            green: Double((callout.accentHex >> 8) & 0xFF) / 255.0,
+            blue: Double(callout.accentHex & 0xFF) / 255.0
+        )
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(accent)
+                .frame(width: 6, height: 6)
+            Text(callout.title)
+                .font(.system(size: 10, weight: .black))
+                .tracking(1.0)
+                .foregroundStyle(.white)
+            Text("+\(callout.points)")
+                .font(.system(size: 11, weight: .black, design: .monospaced))
+                .foregroundStyle(accent)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .glassEffect(.clear.tint(accent.opacity(0.24)), in: .capsule)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .id(callout.id)
+    }
+}
+
+private struct RaceTelemetryClusterView: View {
+    @ObservedObject var hud: RunHUDState
+    let isCompact: Bool
+    let slimForCockpit: Bool
+
+    var body: some View {
+        VStack(spacing: slimForCockpit ? 3 : 5) {
+            if slimForCockpit {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.16))
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.25, green: 0.90, blue: 0.56),
+                                        Color(red: 1.0, green: 0.68, blue: 0.14),
+                                        Color(red: 1.0, green: 0.20, blue: 0.24)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(4, g.size.width * CGFloat(hud.rpmNormalized)))
+                    }
+                }
+                .frame(width: isCompact ? 114 : 138, height: 3.5)
+            } else {
+                HStack(spacing: isCompact ? 2 : 2.5) {
+                    ForEach(0..<16, id: \.self) { seg in
+                        let threshold = Double(seg) / 16.0
+                        let lit = hud.rpmNormalized >= threshold
+                        let segColor: Color = {
+                            if seg >= 13 { return Color(red: 1.0, green: 0.18, blue: 0.24) }
+                            if seg >= 9  { return Color(red: 1.0, green: 0.64, blue: 0.14) }
+                            return Color(red: 0.24, green: 0.90, blue: 0.56)
+                        }()
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(lit ? segColor : Color.white.opacity(0.16))
+                            .frame(width: isCompact ? 7.5 : 9.5, height: seg >= 13 ? 7 : 5.5)
+                    }
+                }
+                .drawingGroup()
+            }
+
+            HStack(alignment: .center, spacing: isCompact ? 8 : 10) {
+                Text("\(hud.gear)")
+                    .font(.system(size: slimForCockpit ? (isCompact ? 18 : 21) : (isCompact ? 21 : 25), weight: .black, design: .rounded))
+                    .italic()
+                    .foregroundStyle(
+                        hud.isShifting
+                            ? Color(red: 1.0, green: 0.78, blue: 0.24)
+                            : (hud.isRedline ? Color(red: 1.0, green: 0.22, blue: 0.28) : .white)
+                    )
+                    .frame(width: slimForCockpit ? 30 : 38, height: slimForCockpit ? 30 : 38)
+                    .background(hud.isShifting ? Color.white.opacity(0.22) : Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("\(hud.speedKmh)")
+                        .font(.system(size: slimForCockpit ? (isCompact ? 24 : 28) : (isCompact ? 28 : 34), weight: .black, design: .rounded))
+                        .italic()
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(minWidth: slimForCockpit ? 58 : 74, alignment: .leading)
+                    Text("KM/H")
+                        .font(.system(size: 8.5, weight: .heavy))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+            }
+        }
+        .padding(.horizontal, slimForCockpit ? 12 : 14)
+        .padding(.vertical, slimForCockpit ? 6 : 8)
+        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -549,6 +609,13 @@ private struct RaceSceneViewRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: SCNView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: SCNView, coordinator: ()) {
+        uiView.isPlaying = false
+        uiView.rendersContinuously = false
+        uiView.delegate = nil
+        uiView.scene = nil
+    }
 }
 
 /// Subtle, realistic peripheral wind wisps kicking in gently above 235 km/h

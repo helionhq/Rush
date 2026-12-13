@@ -8,22 +8,22 @@ struct ContentView: View {
         ZStack {
             if isRacing {
                 RaceView(settings: settings) {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        isRacing = false
-                    }
+                    isRacing = false
                 }
-                .transition(.opacity)
             } else {
                 GarageView(settings: settings) {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        isRacing = true
-                    }
+                    isRacing = true
                 }
-                .transition(.opacity)
             }
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        .task {
+            // Preload 3D OBJ/MTL templates off the main thread at launch so Garage & Drive never hitch!
+            await Task.detached(priority: .userInitiated) {
+                ModelLoader.shared.preloadAllTemplates()
+            }.value
+        }
     }
 }

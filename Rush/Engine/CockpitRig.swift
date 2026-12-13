@@ -29,27 +29,34 @@ final class CockpitRig {
         let wheelRadius: CGFloat
         let accentColor: UIColor
         let isHypercar = (carID == "hypercar")
-        let isSUV = (carID == "suv")
+        let isMegacar = (carID == "megacar")
+        let isRaptor = (carID == "raptor")
 
-        if isHypercar {
+        if isMegacar {
+            driverX = -0.22
+            eyeY = 0.95
+            eyeZ = 0.04
+            wheelRadius = 0.132
+            accentColor = UIColor(red: 0.14, green: 0.80, blue: 1.0, alpha: 1.0)
+        } else if isHypercar {
             driverX = -0.24
             eyeY = 1.01
             eyeZ = 0.12
             wheelRadius = 0.138
             accentColor = UIColor(red: 1.0, green: 0.36, blue: 0.10, alpha: 1.0)
-        } else if isSUV {
-            driverX = -0.30
-            eyeY = 1.44
-            eyeZ = -0.02
-            wheelRadius = 0.148
-            accentColor = UIColor(red: 0.92, green: 0.18, blue: 0.26, alpha: 1.0)
+        } else if isRaptor {
+            // GOLIATH RAPTOR-X: Elevated commanding mega-truck seating overlooking the power-dome hood!
+            driverX = -0.34
+            eyeY = 1.72
+            eyeZ = -0.22
+            wheelRadius = 0.156
+            accentColor = UIColor(red: 0.98, green: 0.34, blue: 0.08, alpha: 1.0)
         } else {
-            // VALKYRIE M5-R
-            driverX = -0.28
-            eyeY = 1.21
-            eyeZ = 0.08
-            wheelRadius = 0.144
-            accentColor = UIColor(red: 0.94, green: 0.20, blue: 0.24, alpha: 1.0)
+            driverX = -0.24
+            eyeY = 1.01
+            eyeZ = 0.12
+            wheelRadius = 0.138
+            accentColor = UIColor(red: 1.0, green: 0.36, blue: 0.10, alpha: 1.0)
         }
 
         self.eyeLocalPosition = SCNVector3(driverX, eyeY, eyeZ)
@@ -116,7 +123,7 @@ final class CockpitRig {
         // MARK: - 1. Dashboard & Center Console
 
         // Main upper dash pad spanning cabin width
-        let dashWidth: CGFloat = isHypercar ? 1.46 : 1.56
+        let dashWidth: CGFloat = isRaptor ? 1.78 : ((isHypercar || isMegacar) ? 1.44 : 1.56)
         let dashPad = SCNBox(width: dashWidth, height: 0.14, length: 0.44, chamferRadius: 0.032)
         dashPad.materials = [leatherMat]
         let dashNode = SCNNode(geometry: dashPad)
@@ -260,7 +267,7 @@ final class CockpitRig {
         let rim = SCNTorus(ringRadius: wheelRadius, pipeRadius: 0.0165)
         rim.ringSegmentCount = 36
         rim.pipeSegmentCount = 14
-        rim.materials = [isHypercar ? alcantaraMat : leatherMat]
+        rim.materials = [(isHypercar || isMegacar) ? alcantaraMat : leatherMat]
         let rimNode = SCNNode(geometry: rim)
         rimNode.eulerAngles.x = Float.pi / 2
         steeringWheelPivot.addChildNode(rimNode)

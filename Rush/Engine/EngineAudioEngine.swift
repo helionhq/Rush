@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import os
 
-struct AudioTelemetry {
+struct AudioTelemetry: Sendable {
     var rpm: Float = 900
     var rpmNormalized: Float = 0.1
     var throttle: Float = 0.0
@@ -13,12 +13,12 @@ struct AudioTelemetry {
     var onRumbleStrip: Bool = false
     var isCockpit: Bool = true
     var overpassResonance: Float = 0.0
-    var profile: EngineSoundProfile = .twinTurboV8
+    var profile: EngineSoundProfile = .highRevV10
     var masterVolume: Float = 0.85
     var isMuted: Bool = false
 }
 
-private struct PendingWhoosh {
+private struct PendingWhoosh: Sendable {
     var active: Bool = false
     var pan: Float = 0.0
     var intensity: Float = 0.0
@@ -49,32 +49,29 @@ private struct PopEvent {
     var bp2: Float = 0.0
 }
 
+private struct AudioSharedState: Sendable {
+    var isBuiltInSpeaker: Bool = true
+    var telemetry = AudioTelemetry()
+    var pendingUpshift: Float = 0.0
+    var pendingDownshift: Float = 0.0
+    var pendingOverrun: Bool = false
+    var pendingBOV: Bool = false
+    var pendingCrash: Float = 0.0
+    var pendingWhoosh0 = PendingWhoosh()
+    var pendingWhoosh1 = PendingWhoosh()
+    var pendingWhoosh2 = PendingWhoosh()
+    var pendingWhoosh3 = PendingWhoosh()
+}
+
 final class EngineAudioEngine {
     private var engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
     private var configChangeObserver: NSObjectProtocol?
     private var isRunning = false
     private var shouldBeRunning = false
-    private var isBuiltInSpeaker = true
 
-    // Heap-allocated unfair lock (safe across audio render & game threads)
-    private let lockPtr: UnsafeMutablePointer<os_unfair_lock_s> = {
-        let ptr = UnsafeMutablePointer<os_unfair_lock_s>.allocate(capacity: 1)
-        ptr.initialize(to: os_unfair_lock_s())
-        return ptr
-    }()
-
-    // Thread-safe shared command/telemetry block (ZERO audio-thread allocations!)
-    private var telemetry = AudioTelemetry()
-    private var pendingUpshift: Float = 0.0
-    private var pendingDownshift: Float = 0.0
-    private var pendingOverrun: Bool = false
-    private var pendingBOV: Bool = false
-    private var pendingCrash: Float = 0.0
-    private var pendingWhoosh0 = PendingWhoosh()
-    private var pendingWhoosh1 = PendingWhoosh()
-    private var pendingWhoosh2 = PendingWhoosh()
-    private var pendingWhoosh3 = PendingWhoosh()
+    // Thread-safe shared state protected by OSAllocatedUnfairLock (zero manual deallocation!)
+    private let shared = OSAllocatedUnfairLock(initialState: AudioSharedState())
 
     // Render-thread-only DSP state
     private var enginePhase: Double = 0.0
@@ -149,15 +146,21 @@ final class EngineAudioEngine {
 
     deinit {
         revTimer?.invalidate()
+        revTimer = nil
         if let cfgObs = configChangeObserver {
             NotificationCenter.default.removeObserver(cfgObs)
         }
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
-        stop()
-        lockPtr.deinitialize(count: 1)
-        lockPtr.deallocate()
+        observers.removeAll()
+        engine.stop()
+        if let node = sourceNode {
+            engine.detach(node)
+            sourceNode = nil
+        }
+        isRunning = false
+        shouldBeRunning = false
     }
 
     private func setupAudioSession() {
@@ -174,9 +177,7 @@ final class EngineAudioEngine {
     private func detectOutputRoute() {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         let builtIn = outputs.isEmpty || outputs.contains(where: { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver })
-        os_unfair_lock_lock(lockPtr)
-        isBuiltInSpeaker = builtIn
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { $0.isBuiltInSpeaker = builtIn }
     }
 
     private func observeSystemEvents() {
@@ -301,7 +302,7 @@ final class EngineAudioEngine {
             } else {
                 if !self.showroomTriggeredPop {
                     self.showroomTriggeredPop = true
-                    self.triggerOverrunCrackles(withBOV: car.engineProfile == .twinTurboV8)
+                    self.triggerOverrunCrackles(withBOV: car.engineProfile == .hyperJetV12)
                 }
                 let p = Float((t - 0.72) / (duration - 0.72))
                 rpm = car.idleRPM + (car.redlineRPM * 0.93 - car.idleRPM) * expf(-p * 3.0)
@@ -347,28 +348,30 @@ final class EngineAudioEngine {
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
             guard let self = self else { return noErr }
 
-            os_unfair_lock_lock(self.lockPtr)
-            let snap = self.telemetry
-            let speakerMode = self.isBuiltInSpeaker
-            let upKick = self.pendingUpshift
-            let downKick = self.pendingDownshift
-            let overrun = self.pendingOverrun
-            let bov = self.pendingBOV
-            let crashKick = self.pendingCrash
-            let pw0 = self.pendingWhoosh0
-            let pw1 = self.pendingWhoosh1
-            let pw2 = self.pendingWhoosh2
-            let pw3 = self.pendingWhoosh3
-            self.pendingUpshift = 0.0
-            self.pendingDownshift = 0.0
-            self.pendingOverrun = false
-            self.pendingBOV = false
-            self.pendingCrash = 0.0
-            self.pendingWhoosh0.active = false
-            self.pendingWhoosh1.active = false
-            self.pendingWhoosh2.active = false
-            self.pendingWhoosh3.active = false
-            os_unfair_lock_unlock(self.lockPtr)
+            let snapshot: AudioSharedState = self.shared.withLock { state in
+                let copy = state
+                state.pendingUpshift = 0.0
+                state.pendingDownshift = 0.0
+                state.pendingOverrun = false
+                state.pendingBOV = false
+                state.pendingCrash = 0.0
+                state.pendingWhoosh0.active = false
+                state.pendingWhoosh1.active = false
+                state.pendingWhoosh2.active = false
+                state.pendingWhoosh3.active = false
+                return copy
+            }
+            let snap = snapshot.telemetry
+            let speakerMode = snapshot.isBuiltInSpeaker
+            let upKick = snapshot.pendingUpshift
+            let downKick = snapshot.pendingDownshift
+            let overrun = snapshot.pendingOverrun
+            let bov = snapshot.pendingBOV
+            let crashKick = snapshot.pendingCrash
+            let pw0 = snapshot.pendingWhoosh0
+            let pw1 = snapshot.pendingWhoosh1
+            let pw2 = snapshot.pendingWhoosh2
+            let pw3 = snapshot.pendingWhoosh3
 
             // Queue triggered one-shots on audio thread
             if upKick > 0.01 {
@@ -377,8 +380,8 @@ final class EngineAudioEngine {
                 self.spawnPop(intensity: upKick * 1.30, duration: 0.068, delay: 0.0, centerFreq: 260.0 + self.randUnit() * 140.0)
                 self.spawnPop(intensity: upKick * 0.85, duration: 0.052, delay: 0.024, centerFreq: 480.0 + self.randUnit() * 200.0)
                 self.postShiftSwell = min(1.0, upKick * 0.95)
-                if snap.profile == .twinTurboV8 {
-                    self.bovEnvelope = max(self.bovEnvelope, 0.72)
+                if snap.profile == .hyperJetV12 {
+                    self.bovEnvelope = max(self.bovEnvelope, 0.85)
                 }
             }
             if downKick > 0.01 {
@@ -470,9 +473,9 @@ final class EngineAudioEngine {
                 // --- 1. COMBUSTION PULSE + MULTI-CHAMBER FORMANT ENGINE SYNTHESIS ---
                 let firingMult: Double
                 switch snap.profile {
-                case .twinTurboV8:    firingMult = 4.0 / 60.0
-                case .highRevV10:     firingMult = 5.0 / 60.0
                 case .superchargedV8: firingMult = 4.0 / 60.0
+                case .highRevV10:     firingMult = 5.0 / 60.0
+                case .hyperJetV12:    firingMult = 6.0 / 60.0
                 }
 
                 let fundamentalHz = Double(rpm) * firingMult
@@ -503,31 +506,46 @@ final class EngineAudioEngine {
                 var intakeSig: Float = 0.0
 
                 switch snap.profile {
-                case .twinTurboV8:
-                    // Cross-plane 4.4L Twin-Turbo V8: uneven bank firing burble + muscular mid roar!
-                    let bankLope = Float(0.76 + 0.19 * sin(sp) + 0.12 * sin(sp * 0.5 + 0.7))
-                    let h05 = Float(sin(sp)) * (0.48 - 0.08 * load)
-                    let h1  = Float(sin(p)) * 0.46
-                    let h15 = Float(sin(p * 1.5 + 0.35)) * (0.28 + 0.28 * load)
-                    let h2  = Float(sin(p * 2.0 + 0.1)) * (0.34 + 0.30 * load)
-                    let h3  = Float(sin(p * 3.0 + 0.6)) * (0.16 + 0.26 * load)
-                    let h4  = Float(sin(p * 4.0)) * (0.08 + 0.18 * load)
-                    let harmonicBed = (h05 + h1 + h15 + h2 + h3 + h4) * bankLope
-                    engRaw = harmonicBed * 0.68 + combustionPulse * (0.36 + 0.30 * load) * bankLope
+                case .hyperJetV12:
+                    // 6.5L Stratospheric 10,800 RPM Twin-Turbo Hybrid V12: spine-chilling F1/Jesko shriek + high-boost turbine jet spool!
+                    let v12Scream = Float(0.88 + 0.12 * sin(sp * 0.5))
+                    let h05 = Float(sin(sp)) * (0.18 - 0.06 * rpmNorm)
+                    let h1  = Float(sin(p)) * 0.52
+                    let h15 = Float(sin(p * 1.5 + 0.12)) * (0.28 + 0.28 * load)
+                    let h2  = Float(sin(p * 2.0 + 0.22)) * (0.42 + 0.34 * load)
+                    let h3  = Float(sin(p * 3.0)) * (0.26 + 0.32 * load * (0.45 + 0.55 * rpmNorm))
+                    let h4  = Float(sin(p * 4.0 + 0.25)) * (0.16 + 0.24 * load * rpmNorm)
+                    let h5  = Float(sin(p * 5.0)) * (0.08 + 0.18 * load * rpmNorm)
+                    let harmonicBed = (h05 + h1 + h15 + h2 + h3 + h4 + h5) * v12Scream
+                    engRaw = harmonicBed * 0.62 + combustionPulse * (0.38 + 0.36 * load)
 
-                    // Twin-turbo spool whistle + realistic compressor-surge flutter ("stu-tu-tu") on lift/shift!
-                    let turboHz = Double(2150.0 + rpm * 0.46 + load * 880.0)
+                    // Carbon airbox induction roar + high-RPM shriek
+                    let barkF = min(0.82, 2.0 * Float.pi * (1100.0 + rpmNorm * 1350.0) * invSR)
+                    let barkIn = (combustionPulse * 0.60 + Float(sin(p * 3.0)) * 0.45 + noise * 0.26) * load
+                    self.intakeBP1 += barkF * (barkIn - self.intakeBP1 - 0.28 * self.intakeBP2)
+                    self.intakeBP2 += barkF * self.intakeBP1
+                    intakeSig = self.intakeBP1 * (0.12 + 0.22 * rpmNorm) * load
+
+                    // Twin-turbo high-pressure jet turbine spool + sharp compressor-surge flutter on upshift/lift!
+                    let turboHz = Double(2400.0 + rpm * 0.54 + load * 1150.0)
                     self.turboPhase += twoPi * turboHz * Double(invSR)
                     if self.turboPhase > twoPi * 1024.0 { self.turboPhase -= twoPi * 1024.0 }
-                    let spoolAmt = max(0, (rpm - 2000.0) / 5000.0) * load * 0.052
+                    let spoolAmt = max(0, (rpm - 2200.0) / 5600.0) * load * 0.068
                     forcedInductionPost += Float(sin(self.turboPhase)) * spoolAmt
 
+                    // Straight-cut sequential transmission whine at extreme 350–600 km/h speeds
+                    let whineHz = Double(580.0 + speed * 4.6 + rpm * 0.08)
+                    self.gearWhinePhase += twoPi * whineHz * Double(invSR)
+                    if self.gearWhinePhase > twoPi * 1024.0 { self.gearWhinePhase -= twoPi * 1024.0 }
+                    let whineAmt = min(1.0, speed / 240.0) * (0.014 + 0.026 * load) * (snap.isCockpit ? 1.25 : 0.72)
+                    forcedInductionPost += Float(sin(self.gearWhinePhase)) * whineAmt
+
                     if self.bovEnvelope > 0.015 {
-                        self.bovPhase += twoPi * 16.5 * Double(invSR)
+                        self.bovPhase += twoPi * 18.5 * Double(invSR)
                         if self.bovPhase > twoPi * 1024.0 { self.bovPhase -= twoPi * 1024.0 }
                         let flutter = max(0.0, Float(sin(self.bovPhase)))
-                        let airChirp = (Float(sin(self.turboPhase * 1.12)) * 0.65 + noise * 0.35)
-                        forcedInductionPost += airChirp * self.bovEnvelope * (0.35 + 0.65 * flutter) * 0.095
+                        let airChirp = (Float(sin(self.turboPhase * 1.15)) * 0.65 + noise * 0.35)
+                        forcedInductionPost += airChirp * self.bovEnvelope * (0.35 + 0.65 * flutter) * 0.105
                     }
 
                 case .highRevV10:
@@ -559,21 +577,21 @@ final class EngineAudioEngine {
                     forcedInductionPost += Float(sin(self.gearWhinePhase)) * whineAmt
 
                 case .superchargedV8:
-                    // Heavy Big-Bore 4.5L Supercharged V8: thunderous cross-plane rumble + screaming twin-screw whine!
-                    let thump = Float(0.72 + 0.22 * sin(sp) + 0.14 * sin(sp * 0.5 + 0.4))
-                    let h05 = Float(sin(sp)) * 0.60
-                    let h1  = Float(sin(p)) * 0.54
-                    let h15 = Float(sin(p * 1.5 + 0.3)) * (0.30 + 0.26 * load)
+                    // Massive Big-Block 7.0L Supercharged V8 (Goliath Raptor-X): thunderous cross-plane bass + roaring twin-screw scream!
+                    let thump = Float(0.70 + 0.24 * sin(sp) + 0.15 * sin(sp * 0.5 + 0.4))
+                    let h05 = Float(sin(sp)) * 0.66
+                    let h1  = Float(sin(p)) * 0.56
+                    let h15 = Float(sin(p * 1.5 + 0.3)) * (0.32 + 0.28 * load)
                     let h2  = Float(sin(p * 2.0)) * (0.34 + 0.28 * load)
                     let h3  = Float(sin(p * 3.0)) * (0.16 + 0.24 * load)
                     let harmonicBed = (h05 + h1 + h15 + h2 + h3) * thump
-                    engRaw = harmonicBed * 0.64 + combustionPulse * (0.42 + 0.30 * load) * thump
+                    engRaw = harmonicBed * 0.64 + combustionPulse * (0.44 + 0.32 * load) * thump
 
-                    // Unmistakable belt-driven supercharger scream!
-                    let scHz = Double(760.0 + rpm * 0.52)
+                    // Unmistakable Raptor R / Hellcat belt-driven supercharger scream!
+                    let scHz = Double(720.0 + rpm * 0.56)
                     self.turboPhase += twoPi * scHz * Double(invSR)
                     if self.turboPhase > twoPi * 1024.0 { self.turboPhase -= twoPi * 1024.0 }
-                    let scGain = (0.024 + 0.115 * load) * min(1.0, rpm / 3400.0) * (snap.isCockpit ? 1.15 : 0.90)
+                    let scGain = (0.028 + 0.130 * load) * min(1.0, rpm / 3100.0) * (snap.isCockpit ? 1.18 : 0.94)
                     forcedInductionPost += (Float(sin(self.turboPhase)) * 0.72 + Float(sin(self.turboPhase * 2.0)) * 0.28) * scGain
                 }
 
@@ -590,21 +608,21 @@ final class EngineAudioEngine {
                 let raspHz: Float
                 let baseCutoffHz: Float
                 switch snap.profile {
-                case .twinTurboV8:
-                    bodyHz = 128.0 + rpmNorm * 65.0
-                    midHz = 360.0 + load * 260.0 + rpmNorm * 240.0
-                    raspHz = 1250.0 + rpmNorm * 750.0
-                    baseCutoffHz = 440.0 + load * 1350.0 + rpmNorm * 1150.0
+                case .hyperJetV12:
+                    bodyHz = 215.0 + rpmNorm * 145.0
+                    midHz = 640.0 + load * 480.0 + rpmNorm * 560.0
+                    raspHz = 1750.0 + rpmNorm * 1250.0
+                    baseCutoffHz = 720.0 + load * 2400.0 + rpmNorm * 2200.0
                 case .highRevV10:
                     bodyHz = 195.0 + rpmNorm * 120.0
                     midHz = 560.0 + load * 420.0 + rpmNorm * 480.0
                     raspHz = 1550.0 + rpmNorm * 1100.0
                     baseCutoffHz = 620.0 + load * 2100.0 + rpmNorm * 1950.0
                 case .superchargedV8:
-                    bodyHz = 112.0 + rpmNorm * 58.0
-                    midHz = 320.0 + load * 230.0 + rpmNorm * 210.0
-                    raspHz = 1100.0 + rpmNorm * 650.0
-                    baseCutoffHz = 390.0 + load * 1200.0 + rpmNorm * 1050.0
+                    bodyHz = 104.0 + rpmNorm * 54.0
+                    midHz = 305.0 + load * 230.0 + rpmNorm * 210.0
+                    raspHz = 1060.0 + rpmNorm * 650.0
+                    baseCutoffHz = 380.0 + load * 1220.0 + rpmNorm * 1050.0
                 }
 
                 // Main warm exhaust body low-pass
@@ -628,7 +646,7 @@ final class EngineAudioEngine {
                 self.raspBP1 += fRasp * (saturated - self.raspBP1 - 0.42 * self.raspBP2)
                 self.raspBP2 += fRasp * self.raspBP1
 
-                let raspMix = (0.04 + 0.16 * load * rpmNorm) * (snap.profile == .highRevV10 ? 1.45 : 0.95)
+                let raspMix = (0.04 + 0.16 * load * rpmNorm) * (snap.profile == .superchargedV8 ? 0.95 : 1.48)
                 let overpassBoost = 1.0 + self.smoothedOverpass * 0.36
                 let shapedExhaust = (self.lp2 * 0.72 + self.bodyBP1 * 0.36 + self.midBP1 * 0.30 * overpassBoost + self.raspBP1 * raspMix)
 
@@ -674,18 +692,18 @@ final class EngineAudioEngine {
                     }
                 }
 
-                // --- 3. TIRE / ASPHALT ROAD ROAR + HIGH-SPEED WIND RUSH ---
-                let speedNorm = min(1.3, speed / 320.0)
+                // --- 3. TIRE / ASPHALT ROAD ROAR + HIGH-SPEED WIND RUSH (scales cleanly up to 600 km/h!) ---
+                let speedNorm = min(1.55, speed / 340.0)
                 if speedNorm > 0.05 {
-                    let rAlpha = min(0.32, 0.028 + speedNorm * 0.055)
+                    let rAlpha = min(0.35, 0.028 + speedNorm * 0.055)
                     self.roadLP += rAlpha * (noise - self.roadLP)
                     self.roadHP += 0.014 * (self.roadLP - self.roadHP)
-                    let roadLevel = powf(speedNorm, 1.3) * (speakerMode ? 0.068 : 0.10) * (snap.isCockpit ? 0.85 : 1.0)
+                    let roadLevel = powf(speedNorm, 1.25) * (speakerMode ? 0.068 : 0.10) * (snap.isCockpit ? 0.85 : 1.0)
                     mono += (self.roadLP - self.roadHP) * roadLevel
                 }
 
-                let windNorm = max(0.0, (speed - 110.0) / 280.0)
-                let windLevel = windNorm * windNorm * (speakerMode ? 0.12 : 0.19) * (snap.isCockpit ? 0.75 : 1.05)
+                let windNorm = min(1.65, max(0.0, (speed - 110.0) / 310.0))
+                let windLevel = windNorm * windNorm * (speakerMode ? 0.11 : 0.17) * (snap.isCockpit ? 0.75 : 1.05)
                 if windLevel > 0.001 {
                     let wAlpha = min(0.42, 0.036 + windNorm * 0.14)
                     self.windLP += wAlpha * (noise - self.windLP)
@@ -801,34 +819,26 @@ final class EngineAudioEngine {
     }
 
     func update(telemetry newTelemetry: AudioTelemetry) {
-        os_unfair_lock_lock(lockPtr)
-        telemetry = newTelemetry
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { $0.telemetry = newTelemetry }
     }
 
     func triggerUpshift(intensity: Float) {
-        os_unfair_lock_lock(lockPtr)
-        pendingUpshift = max(pendingUpshift, intensity)
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { $0.pendingUpshift = max($0.pendingUpshift, intensity) }
     }
 
     func triggerDownshift(intensity: Float) {
-        os_unfair_lock_lock(lockPtr)
-        pendingDownshift = max(pendingDownshift, intensity)
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { $0.pendingDownshift = max($0.pendingDownshift, intensity) }
     }
 
     func triggerOverrunCrackles(withBOV: Bool = false) {
-        os_unfair_lock_lock(lockPtr)
-        pendingOverrun = true
-        if withBOV { pendingBOV = true }
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { state in
+            state.pendingOverrun = true
+            if withBOV { state.pendingBOV = true }
+        }
     }
 
     func triggerCrash(intensity: Float = 1.0) {
-        os_unfair_lock_lock(lockPtr)
-        pendingCrash = max(pendingCrash, intensity)
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { $0.pendingCrash = max($0.pendingCrash, intensity) }
     }
 
     func triggerDopplerPass(pan: Float, relativeSpeedMPS: Float, combo: Int, isScoringPass: Bool) {
@@ -840,12 +850,12 @@ final class EngineAudioEngine {
             intensity: intensity,
             relSpeed: relativeSpeedMPS
         )
-        os_unfair_lock_lock(lockPtr)
-        if !pendingWhoosh0.active { pendingWhoosh0 = item }
-        else if !pendingWhoosh1.active { pendingWhoosh1 = item }
-        else if !pendingWhoosh2.active { pendingWhoosh2 = item }
-        else if !pendingWhoosh3.active { pendingWhoosh3 = item }
-        os_unfair_lock_unlock(lockPtr)
+        shared.withLock { state in
+            if !state.pendingWhoosh0.active { state.pendingWhoosh0 = item }
+            else if !state.pendingWhoosh1.active { state.pendingWhoosh1 = item }
+            else if !state.pendingWhoosh2.active { state.pendingWhoosh2 = item }
+            else if !state.pendingWhoosh3.active { state.pendingWhoosh3 = item }
+        }
     }
 
     // Audio-thread helpers
