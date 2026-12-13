@@ -22,7 +22,10 @@ final class LoadedVehicleRig {
     let bodyTiltNode: SCNNode
     let frontLeftSteerNode: SCNNode?
     let frontRightSteerNode: SCNNode?
-    let wheelSpinNodes: [SCNNode]
+    let frontWheelSpinNodes: [SCNNode]
+    let rearWheelSpinNodes: [SCNNode]
+    let frontWheelRadius: Float?
+    let rearWheelRadius: Float?
     let brakeLightMaterials: [SCNMaterial]
     let paintMaterials: [SCNMaterial]
     let exhaustFlameNodes: [SCNNode]
@@ -46,7 +49,10 @@ final class LoadedVehicleRig {
         bodyTiltNode: SCNNode,
         frontLeftSteerNode: SCNNode?,
         frontRightSteerNode: SCNNode?,
-        wheelSpinNodes: [SCNNode],
+        frontWheelSpinNodes: [SCNNode],
+        rearWheelSpinNodes: [SCNNode],
+        frontWheelRadius: Float?,
+        rearWheelRadius: Float?,
         brakeLightMaterials: [SCNMaterial],
         paintMaterials: [SCNMaterial],
         exhaustFlameNodes: [SCNNode],
@@ -61,7 +67,10 @@ final class LoadedVehicleRig {
         self.bodyTiltNode = bodyTiltNode
         self.frontLeftSteerNode = frontLeftSteerNode
         self.frontRightSteerNode = frontRightSteerNode
-        self.wheelSpinNodes = wheelSpinNodes
+        self.frontWheelSpinNodes = frontWheelSpinNodes
+        self.rearWheelSpinNodes = rearWheelSpinNodes
+        self.frontWheelRadius = frontWheelRadius
+        self.rearWheelRadius = rearWheelRadius
         self.brakeLightMaterials = brakeLightMaterials
         self.paintMaterials = paintMaterials
         self.exhaustFlameNodes = exhaustFlameNodes
@@ -126,8 +135,15 @@ final class LoadedVehicleRig {
     }
 
     func updateWheels(spinRad: Float, frontSteerRad: Float) {
-        for wheel in wheelSpinNodes {
-            wheel.eulerAngles.x = -spinRad
+        updateWheels(frontSpinRad: spinRad, rearSpinRad: spinRad, frontSteerRad: frontSteerRad)
+    }
+
+    func updateWheels(frontSpinRad: Float, rearSpinRad: Float, frontSteerRad: Float) {
+        for wheel in frontWheelSpinNodes {
+            wheel.eulerAngles.x = -frontSpinRad
+        }
+        for wheel in rearWheelSpinNodes {
+            wheel.eulerAngles.x = -rearSpinRad
         }
         frontLeftSteerNode?.eulerAngles.y = frontSteerRad
         frontRightSteerNode?.eulerAngles.y = frontSteerRad
@@ -149,9 +165,10 @@ final class LoadedVehicleRig {
 final class ModelLoader {
     static let shared = ModelLoader()
 
-    private let cacheLock = NSLock()
+    private let cacheCondition = NSCondition()
     private var metadataMap: [String: VehicleModelMeta] = [:]
     private var templateCache: [String: SCNNode] = [:]
+    private var loadingModels: Set<String> = []
     private var hasPreloaded = false
 
     private init() {
@@ -169,14 +186,14 @@ final class ModelLoader {
 
     /// Preloads all 7 OBJ/MTL templates off the critical frame path so mid-run spawns NEVER stall!
     func preloadAllTemplates() {
-        cacheLock.lock()
+        cacheCondition.lock()
         let already = hasPreloaded
         hasPreloaded = true
-        cacheLock.unlock()
+        cacheCondition.unlock()
         guard !already else { return }
 
         let allNames = [
-            "car_m5", "car_hypercar", "car_suv",
+            "car_raptor", "car_hypercar", "car_megacar",
             "traffic_sedan", "traffic_coupe", "traffic_suv", "traffic_truck"
         ]
         for name in allNames {
@@ -206,7 +223,8 @@ final class ModelLoader {
         bodyTiltNode.addChildNode(clonedContent)
 
         let meta = metadataMap[modelName]
-        var wheelSpinNodes: [SCNNode] = []
+        var frontWheelSpinNodes: [SCNNode] = []
+        var rearWheelSpinNodes: [SCNNode] = []
         var frontLeftSteer: SCNNode?
         var frontRightSteer: SCNNode?
         var brakeMats: [SCNMaterial] = []
@@ -299,16 +317,23 @@ final class ModelLoader {
             }
 
             hubNode.addChildNode(spinPivot)
-            if wName == "wheel_fl" { frontLeftSteer = hubNode }
-            if wName == "wheel_fr" { frontRightSteer = hubNode }
-            wheelSpinNodes.append(spinPivot)
+            if wName == "wheel_fl" {
+                frontLeftSteer = hubNode
+                frontWheelSpinNodes.append(spinPivot)
+            } else if wName == "wheel_fr" {
+                frontRightSteer = hubNode
+                frontWheelSpinNodes.append(spinPivot)
+            } else {
+                rearWheelSpinNodes.append(spinPivot)
+            }
         }
 
-        // Exhaust flame cones on player cars
+        // Exhaust flame cones on player cars (blue-white jet afterburner on Megacar!)
         var flameNodes: [SCNNode] = []
+        let isBlueJet = modelName.contains("megacar")
         if isPlayer, let tips = meta?.exhaust_tips, !tips.isEmpty {
             for tip in tips where tip.count == 3 {
-                let flame = makeExhaustFlameNode()
+                let flame = makeExhaustFlameNode(isBlueAfterburner: isBlueJet)
                 flame.position = SCNVector3(tip[0], tip[1], tip[2] + 0.08)
                 bodyTiltNode.addChildNode(flame)
                 flameNodes.append(flame)
@@ -356,17 +381,20 @@ final class ModelLoader {
         var cockpit: CockpitRig?
         if isPlayer && includeCockpit {
             let carID: String
-            if modelName.contains("hypercar") {
-                carID = "hypercar"
-            } else if modelName.contains("suv") {
-                carID = "suv"
+            if modelName.contains("megacar") {
+                carID = "megacar"
+            } else if modelName.contains("raptor") {
+                carID = "raptor"
             } else {
-                carID = "m5"
+                carID = "hypercar"
             }
             let rig = CockpitRig(carID: carID)
             bodyTiltNode.addChildNode(rig.rootNode)
             cockpit = rig
         }
+
+        let frontRadius = meta?.wheels["wheel_fl"]?.radius ?? meta?.wheels["wheel_fr"]?.radius
+        let rearRadius = meta?.wheels["wheel_rl"]?.radius ?? meta?.wheels["wheel_rr"]?.radius
 
         return LoadedVehicleRig(
             modelName: modelName,
@@ -374,7 +402,10 @@ final class ModelLoader {
             bodyTiltNode: bodyTiltNode,
             frontLeftSteerNode: frontLeftSteer,
             frontRightSteerNode: frontRightSteer,
-            wheelSpinNodes: wheelSpinNodes,
+            frontWheelSpinNodes: frontWheelSpinNodes,
+            rearWheelSpinNodes: rearWheelSpinNodes,
+            frontWheelRadius: frontRadius,
+            rearWheelRadius: rearRadius,
             brakeLightMaterials: brakeMats,
             paintMaterials: paintMats,
             exhaustFlameNodes: flameNodes,
@@ -387,12 +418,20 @@ final class ModelLoader {
     }
 
     private func loadTemplateNode(named modelName: String) -> SCNNode {
-        cacheLock.lock()
-        if let cached = templateCache[modelName] {
-            cacheLock.unlock()
-            return cached
+        cacheCondition.lock()
+        while true {
+            if let cached = templateCache[modelName] {
+                cacheCondition.unlock()
+                return cached
+            }
+            if !loadingModels.contains(modelName) {
+                loadingModels.insert(modelName)
+                cacheCondition.unlock()
+                break
+            }
+            // Another thread is already parsing this exact OBJ; wait for it instead of duplicating work!
+            cacheCondition.wait()
         }
-        cacheLock.unlock()
 
         let url = Bundle.main.url(forResource: modelName, withExtension: "obj", subdirectory: "Models")
             ?? Bundle.main.url(forResource: modelName, withExtension: "obj")
@@ -422,9 +461,11 @@ final class ModelLoader {
             built = fallback
         }
 
-        cacheLock.lock()
+        cacheCondition.lock()
         templateCache[modelName] = built
-        cacheLock.unlock()
+        loadingModels.remove(modelName)
+        cacheCondition.broadcast()
+        cacheCondition.unlock()
         return built
     }
 
@@ -506,21 +547,25 @@ final class ModelLoader {
         }
     }
 
-    private func makeExhaustFlameNode() -> SCNNode {
-        let outerCone = SCNCone(topRadius: 0.005, bottomRadius: 0.075, height: 0.48)
+    private func makeExhaustFlameNode(isBlueAfterburner: Bool) -> SCNNode {
+        let outerCone = SCNCone(topRadius: 0.005, bottomRadius: isBlueAfterburner ? 0.082 : 0.075, height: isBlueAfterburner ? 0.58 : 0.48)
         outerCone.radialSegmentCount = 10
         let outerMat = SCNMaterial()
         outerMat.lightingModel = .constant
-        outerMat.diffuse.contents = UIColor(red: 1.0, green: 0.48, blue: 0.12, alpha: 0.92)
+        outerMat.diffuse.contents = isBlueAfterburner
+            ? UIColor(red: 0.24, green: 0.62, blue: 1.0, alpha: 0.94)
+            : UIColor(red: 1.0, green: 0.48, blue: 0.12, alpha: 0.92)
         outerMat.blendMode = .add
         outerMat.writesToDepthBuffer = false
         outerCone.materials = [outerMat]
 
-        let innerCone = SCNCone(topRadius: 0.003, bottomRadius: 0.042, height: 0.30)
+        let innerCone = SCNCone(topRadius: 0.003, bottomRadius: 0.044, height: isBlueAfterburner ? 0.38 : 0.30)
         innerCone.radialSegmentCount = 8
         let innerMat = SCNMaterial()
         innerMat.lightingModel = .constant
-        innerMat.diffuse.contents = UIColor(red: 0.55, green: 0.82, blue: 1.0, alpha: 0.95)
+        innerMat.diffuse.contents = isBlueAfterburner
+            ? UIColor(red: 0.86, green: 0.96, blue: 1.0, alpha: 0.98)
+            : UIColor(red: 0.55, green: 0.82, blue: 1.0, alpha: 0.95)
         innerMat.blendMode = .add
         innerMat.writesToDepthBuffer = false
         innerCone.materials = [innerMat]

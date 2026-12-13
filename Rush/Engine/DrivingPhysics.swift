@@ -157,9 +157,13 @@ final class DrivingPhysics {
 
     /// Subtle aerodynamic wake tug when slicing inches past traffic at 220+ km/h
     func applyAerodynamicBuffet(side: Float, intensity: Float) {
-        let clamped = min(max(intensity, 0.0), 1.0)
+        let clamped = min(max(intensity, 0.0), 1.0) * car.wakeSensitivity
         wheelKickNormalized += side * 0.075 * clamped
         rollVelocity += side * 0.18 * clamped
+        if car.wakeSensitivity > 1.25 && speedKmh > 380.0 {
+            // At 400–600 km/h in the Megacar, slicing inches past a truck imparts a real tactile lateral air tug!
+            impactLateralVel += side * 0.65 * min(clamped, 1.4)
+        }
     }
 
     func applyCollision(impact: CollisionImpactInfo) {
@@ -385,14 +389,15 @@ final class DrivingPhysics {
         smoothedSteer += (targetSteer - smoothedSteer) * alphaExp(steerRate, dt)
 
         let lowSpeedScale = smoothstep(0.0, 14.0, speedMPS)
-        let highSpeedStability: Float = 1.0 - 0.16 * smoothstep(55.0, 110.0, speedMPS)
+        let highSpeedStability: Float = 1.0 - car.highSpeedStabilityFactor * smoothstep(55.0, 145.0, speedMPS)
         let targetLatVel = smoothedSteer * car.maxLateralSpeed * lowSpeedScale * highSpeedStability
 
-        // Accel-limited lateral velocity with snappy 1.45x counter-steer bite!
+        // Accel-limited lateral velocity with snappy 1.45x counter-steer bite (scaled for extreme megacar agility!)
         let prevLatVel = lateralVel
         let reversing = (targetLatVel * lateralVel) < 0
-        let latAccelLim: Float = 34.0 * (reversing ? 1.45 : 1.0)
-        let latTracking: Float = (abs(targetLatVel) > abs(lateralVel)) ? 15.5 : 19.0
+        let agilityScale = max(0.95, car.maxLateralSpeed / 13.5)
+        let latAccelLim: Float = 34.0 * agilityScale * (reversing ? 1.48 : 1.0)
+        let latTracking: Float = (abs(targetLatVel) > abs(lateralVel)) ? (15.5 * agilityScale) : 19.0
         let desiredDelta = (targetLatVel - lateralVel) * alphaExp(latTracking, dt)
         lateralVel += min(max(desiredDelta, -latAccelLim * dt), latAccelLim * dt)
 
@@ -523,12 +528,12 @@ final class DrivingPhysics {
 
     private func engineTorqueFactor(rpmNorm: Float) -> Float {
         switch car.engineProfile {
-        case .twinTurboV8:
-            return 0.76 + 0.34 * sin(min(max(rpmNorm, 0.0), 1.0) * Float.pi * 0.88 + 0.18)
+        case .superchargedV8:
+            return 0.90 + 0.22 * sin(min(max(rpmNorm, 0.0), 1.0) * Float.pi * 0.82 + 0.35)
         case .highRevV10:
             return 0.72 + 0.40 * pow(min(max(rpmNorm, 0.0), 1.0), 0.75)
-        case .superchargedV8:
-            return 0.88 + 0.22 * sin(min(max(rpmNorm, 0.0), 1.0) * Float.pi * 0.82 + 0.35)
+        case .hyperJetV12:
+            return 0.78 + 0.42 * pow(min(max(rpmNorm, 0.0), 1.0), 0.68)
         }
     }
 

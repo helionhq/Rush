@@ -18,17 +18,17 @@ enum TrafficMode: String, CaseIterable, Identifiable, Codable {
 
     var subtitle: String {
         switch self {
-        case .light: return "Open Highway • Full Top Speed"
-        case .balanced: return "Sprints + Clean Cuts (Default)"
-        case .heavy: return "Dense Packs • Constant Weaving"
+        case .light: return "Sprints + Clean Cuts"
+        case .balanced: return "Dense Packs • Fast Weaving"
+        case .heavy: return "Maximum Density • Tight Gaps"
         }
     }
 
     var scoreMultiplier: Double {
         switch self {
-        case .light: return 0.85
-        case .balanced: return 1.0
-        case .heavy: return 1.5
+        case .light: return 1.0
+        case .balanced: return 1.4
+        case .heavy: return 2.0
         }
     }
 }
@@ -176,13 +176,15 @@ final class GameSettings: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
-        self.selectedCarID = defaults.string(forKey: "rush.carID") ?? "m5"
+        let savedCar = defaults.string(forKey: "rush.carID") ?? "hypercar"
+        let validIDs = Set(CarSpec.allCars.map(\.id))
+        self.selectedCarID = validIDs.contains(savedCar) ? savedCar : "hypercar"
 
         if let data = defaults.data(forKey: "rush.paintIndices"),
            let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
             self.selectedPaintIndices = decoded
         } else {
-            self.selectedPaintIndices = ["m5": 0, "hypercar": 0, "suv": 0]
+            self.selectedPaintIndices = ["raptor": 0, "hypercar": 0, "megacar": 0]
         }
 
         self.trafficMode = TrafficMode(rawValue: defaults.string(forKey: "rush.trafficMode") ?? "") ?? .balanced

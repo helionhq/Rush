@@ -10,6 +10,7 @@ struct GarageView: View {
     let onStartDrive: () -> Void
     @State private var showSettings = false
     @State private var isRevving = false
+    @State private var didStartDrive = false
     @StateObject private var audioHolder = GarageAudioHolder()
 
     private var selectedCar: CarSpec { settings.selectedCar }
@@ -88,14 +89,15 @@ struct GarageView: View {
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "speaker.wave.2.fill")
-                                        .font(.system(size: 9.5, weight: .bold))
+                                        .font(.system(size: 10, weight: .bold))
                                     Text("REV")
-                                        .font(.system(size: 9.5, weight: .black))
+                                        .font(.system(size: 10, weight: .black))
                                         .tracking(1.1)
                                 }
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
                             .glassEffect(
@@ -110,7 +112,7 @@ struct GarageView: View {
                     Spacer()
 
                     // Liquid Glass Paint Swatches Bar
-                    HStack(spacing: 9) {
+                    HStack(spacing: 8) {
                         Text("FINISH")
                             .font(.system(size: 9, weight: .heavy))
                             .tracking(1.6)
@@ -124,7 +126,7 @@ struct GarageView: View {
                                 ZStack {
                                     Circle()
                                         .fill(swatch.swiftUIColor)
-                                        .frame(width: 22, height: 22)
+                                        .frame(width: 24, height: 24)
                                         .overlay(
                                             Circle()
                                                 .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8)
@@ -132,10 +134,11 @@ struct GarageView: View {
                                     if isSelected {
                                         Circle()
                                             .strokeBorder(Color.white, lineWidth: 2.0)
-                                            .frame(width: 28, height: 28)
+                                            .frame(width: 30, height: 30)
                                     }
                                 }
-                                .frame(width: 28, height: 28)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Circle())
                                 .animation(.spring(response: 0.24), value: isSelected)
                             }
                             .buttonStyle(.plain)
@@ -149,7 +152,7 @@ struct GarageView: View {
                             .padding(.leading, 2)
                     }
                     .padding(.horizontal, 13)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 5)
                     .glassEffect(.clear, in: .capsule)
 
                     // 3 Liquid Glass Car Selector Cards
@@ -158,9 +161,7 @@ struct GarageView: View {
                             ForEach(CarSpec.allCars) { car in
                                 let active = car.id == selectedCar.id
                                 Button {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                        settings.selectedCarID = car.id
-                                    }
+                                    settings.selectedCarID = car.id
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack {
@@ -176,17 +177,19 @@ struct GarageView: View {
                                             }
                                         }
                                         Text(car.displayName)
-                                            .font(.system(size: 13, weight: .black, design: .rounded))
+                                            .font(.system(size: 12.5, weight: .black, design: .rounded))
                                             .italic()
                                             .foregroundStyle(.white)
                                             .lineLimit(1)
-                                        Text("\(car.horsepower) HP  •  \(car.zeroToHundred)")
+                                            .minimumScaleFactor(0.85)
+                                        Text("\(Int(car.topSpeedKmh)) KM/H  •  \(car.zeroToHundred)")
                                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                             .foregroundStyle(.white.opacity(0.72))
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 12)
-                                    .padding(.vertical, 9)
+                                    .padding(.vertical, 10)
+                                    .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .glassEffect(
@@ -213,7 +216,6 @@ struct GarageView: View {
                                     .foregroundStyle(.white.opacity(0.58))
                                 Text("\(RunHUDState.bestScore(for: settings.trafficMode).formatted())")
                                     .font(.system(size: 17, weight: .black, design: .monospaced))
-                                    .contentTransition(.numericText())
                                     .foregroundStyle(.white)
                             }
                             Spacer()
@@ -221,9 +223,10 @@ struct GarageView: View {
                                 showSettings = true
                             } label: {
                                 Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 42, height: 42)
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                             .glassEffect(.clear.interactive(), in: .circle)
@@ -262,17 +265,16 @@ struct GarageView: View {
                                 ForEach(TrafficMode.allCases) { mode in
                                     let active = settings.trafficMode == mode
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.18)) {
-                                            settings.trafficMode = mode
-                                        }
+                                        settings.trafficMode = mode
                                     } label: {
                                         Text(mode.title)
                                             .font(.system(size: 10.5, weight: .black))
                                             .tracking(0.8)
-                                            .foregroundStyle(active ? .black : .white.opacity(0.82))
+                                            .foregroundStyle(active ? .black : .white.opacity(0.84))
                                             .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 6)
+                                            .padding(.vertical, 8)
                                             .background(active ? Color.white : Color.white.opacity(0.10), in: Capsule())
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -295,15 +297,16 @@ struct GarageView: View {
                                     } label: {
                                         Text("\(count)")
                                             .font(.system(size: 11, weight: .black, design: .monospaced))
-                                            .foregroundStyle(active ? .white : .white.opacity(0.55))
-                                            .frame(width: 24, height: 24)
+                                            .foregroundStyle(active ? .white : .white.opacity(0.58))
+                                            .frame(width: 28, height: 28)
                                             .background(active ? Color(red: 0.92, green: 0.20, blue: 0.28) : Color.white.opacity(0.08), in: Circle())
+                                            .contentShape(Circle())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal, 8)
-                            .frame(height: 34)
+                            .padding(.horizontal, 7)
+                            .frame(height: 36)
                             .glassEffect(.clear, in: .capsule)
 
                             // Time of Day (DAY / DUSK / NIGHT)
@@ -315,16 +318,17 @@ struct GarageView: View {
                                     } label: {
                                         Text(tod.title)
                                             .font(.system(size: 9.5, weight: .bold))
-                                            .foregroundStyle(active ? .black : .white.opacity(0.78))
+                                            .foregroundStyle(active ? .black : .white.opacity(0.80))
                                             .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 6)
+                                            .frame(height: 30)
                                             .background(active ? Color.white : Color.clear, in: Capsule())
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                             .padding(3)
-                            .frame(height: 34)
+                            .frame(height: 36)
                             .glassEffect(.clear, in: .capsule)
 
                             // Camera POV quick button
@@ -338,8 +342,9 @@ struct GarageView: View {
                                         .font(.system(size: 9.5, weight: .black))
                                 }
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
-                                .frame(height: 34)
+                                .padding(.horizontal, 11)
+                                .frame(height: 36)
+                                .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
                             .glassEffect(.clear.interactive(), in: .capsule)
@@ -347,6 +352,8 @@ struct GarageView: View {
 
                         // Flagship iOS 26 Tinted Liquid Glass DRIVE CTA
                         Button {
+                            guard !didStartDrive else { return }
+                            didStartDrive = true
                             audioHolder.engine.stop()
                             onStartDrive()
                         } label: {
@@ -360,7 +367,8 @@ struct GarageView: View {
                             }
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
+                            .padding(.vertical, 14)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(
@@ -368,11 +376,14 @@ struct GarageView: View {
                             in: .capsule
                         )
                     }
-                    .frame(width: 292)
+                    .frame(width: 296)
                 }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
+        }
+        .onAppear {
+            didStartDrive = false
         }
         .onDisappear {
             audioHolder.engine.stop()
@@ -390,7 +401,6 @@ struct GarageView: View {
                 .foregroundStyle(.white.opacity(0.55))
             Text(value)
                 .font(.system(size: 12, weight: .black, design: .monospaced))
-                .contentTransition(.numericText())
                 .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity)
@@ -415,7 +425,7 @@ struct GarageView: View {
                             )
                         )
                         .frame(width: geo.size.width * CGFloat(value))
-                        .animation(.easeOut(duration: 0.28), value: value)
+                        .animation(.easeOut(duration: 0.25), value: value)
                 }
             }
             .frame(height: 4.5)
@@ -423,7 +433,7 @@ struct GarageView: View {
     }
 }
 
-/// Interactive 3D Automotive Showroom (clean realistic studio lighting, touch-orbitable!)
+/// Interactive 3D Automotive Showroom (clean realistic studio lighting, instant cached car switching, touch-orbitable!)
 private struct GarageShowroom3DView: UIViewRepresentable {
     let car: CarSpec
     let paint: PaintSwatch
@@ -449,6 +459,8 @@ private struct GarageShowroom3DView: UIViewRepresentable {
         context.coordinator.updateCar(car: car, paint: paint, timeOfDay: timeOfDay)
 
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delaysTouchesBegan = false
         view.addGestureRecognizer(pan)
         return view
     }
@@ -457,17 +469,26 @@ private struct GarageShowroom3DView: UIViewRepresentable {
         context.coordinator.updateCar(car: car, paint: paint, timeOfDay: timeOfDay)
     }
 
+    static func dismantleUIView(_ uiView: SCNView, coordinator: Coordinator) {
+        coordinator.teardown()
+        uiView.isPlaying = false
+        uiView.rendersContinuously = false
+        uiView.scene = nil
+    }
+
     final class Coordinator: NSObject {
         private var scene: SCNScene?
+        private let camNode = SCNNode()
         private let turntableNode = SCNNode()
         private var currentCarID: String = ""
+        private var currentPaintID: String = ""
         private var currentRig: LoadedVehicleRig?
+        private var cachedRigs: [String: LoadedVehicleRig] = [:]
         private var currentTimeOfDay: TimeOfDay?
 
         func setupShowroom(scene: SCNScene) {
             self.scene = scene
 
-            let camNode = SCNNode()
             let cam = SCNCamera()
             cam.fieldOfView = 40
             cam.zNear = 0.1
@@ -523,7 +544,7 @@ private struct GarageShowroom3DView: UIViewRepresentable {
             floor.materials = [floorMat]
             scene.rootNode.addChildNode(SCNNode(geometry: floor))
 
-            let ring = SCNTorus(ringRadius: 3.15, pipeRadius: 0.018)
+            let ring = SCNTorus(ringRadius: 3.55, pipeRadius: 0.018)
             let ringMat = SCNMaterial()
             ringMat.lightingModel = .physicallyBased
             ringMat.diffuse.contents = UIColor(red: 0.46, green: 0.48, blue: 0.52, alpha: 1.0)
@@ -540,6 +561,13 @@ private struct GarageShowroom3DView: UIViewRepresentable {
             scene.rootNode.addChildNode(turntableNode)
         }
 
+        func teardown() {
+            turntableNode.removeAllActions()
+            cachedRigs.removeAll()
+            currentRig = nil
+            scene = nil
+        }
+
         func updateCar(car: CarSpec, paint: PaintSwatch, timeOfDay: TimeOfDay) {
             guard let scene = scene else { return }
 
@@ -553,20 +581,52 @@ private struct GarageShowroom3DView: UIViewRepresentable {
 
             if currentCarID != car.id {
                 currentCarID = car.id
-                currentRig?.rootNode.removeFromParentNode()
-                let rimTint: UIColor? = (car.id == "m5") ? UIColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 1.0) : nil
-                let rig = ModelLoader.shared.instantiateVehicle(
-                    modelName: car.modelName,
-                    isPlayer: true,
-                    rimTint: rimTint,
-                    includeCockpit: false
-                )
+                currentPaintID = paint.id
+                currentRig?.rootNode.isHidden = true
+
+                let rig: LoadedVehicleRig
+                if let cached = cachedRigs[car.id] {
+                    rig = cached
+                } else {
+                    let rimTint: UIColor?
+                    switch car.id {
+                    case "raptor":  rimTint = UIColor(red: 0.44, green: 0.38, blue: 0.30, alpha: 1.0)
+                    case "megacar": rimTint = UIColor(red: 0.62, green: 0.66, blue: 0.74, alpha: 1.0)
+                    default:        rimTint = nil
+                    }
+                    let built = ModelLoader.shared.instantiateVehicle(
+                        modelName: car.modelName,
+                        isPlayer: true,
+                        rimTint: rimTint,
+                        includeCockpit: false
+                    )
+                    built.setCockpitMode(false)
+                    built.setBrakeLights(active: false)
+                    turntableNode.addChildNode(built.rootNode)
+                    cachedRigs[car.id] = built
+                    rig = built
+                }
+
                 rig.applyPaint(paint)
-                rig.setCockpitMode(false)
-                rig.setBrakeLights(active: false)
-                turntableNode.addChildNode(rig.rootNode)
+                rig.rootNode.isHidden = false
                 currentRig = rig
-            } else {
+
+                // Tailor showroom framing to each vehicle's stature (massive Raptor vs low Megacar!)
+                SCNTransaction.begin()
+                SCNTransaction.animationDuration = 0.35
+                if car.id == "raptor" {
+                    camNode.position = SCNVector3(3.85, 1.98, 6.25)
+                    camNode.look(at: SCNVector3(0.85, 0.88, 0.0))
+                } else if car.id == "megacar" {
+                    camNode.position = SCNVector3(3.30, 1.44, 5.45)
+                    camNode.look(at: SCNVector3(0.78, 0.50, 0.0))
+                } else {
+                    camNode.position = SCNVector3(3.15, 1.50, 5.20)
+                    camNode.look(at: SCNVector3(0.75, 0.56, 0.0))
+                }
+                SCNTransaction.commit()
+            } else if currentPaintID != paint.id {
+                currentPaintID = paint.id
                 currentRig?.applyPaint(paint)
             }
         }

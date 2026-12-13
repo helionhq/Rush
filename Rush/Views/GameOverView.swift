@@ -6,6 +6,7 @@ struct GameOverView: View {
     let trafficMode: TrafficMode
     let onRestart: () -> Void
     let onGarage: () -> Void
+    @State private var didTriggerAction = false
 
     var body: some View {
         ZStack {
@@ -63,10 +64,14 @@ struct GameOverView: View {
                     }
                 }
 
-                // Liquid Glass Action Buttons (Instant 1-Tap Restart!)
+                // Liquid Glass Action Buttons (Full-pill hit areas + 1-tap instant response!)
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
-                        Button(action: onGarage) {
+                        Button {
+                            guard !didTriggerAction else { return }
+                            didTriggerAction = true
+                            onGarage()
+                        } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "car.fill")
                                 Text("GARAGE")
@@ -74,12 +79,17 @@ struct GameOverView: View {
                             .font(.system(size: 14, weight: .black))
                             .tracking(1.4)
                             .foregroundStyle(.white)
-                            .frame(width: 150, height: 48)
+                            .frame(width: 156, height: 50)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.clear.interactive(), in: .capsule)
 
-                        Button(action: onRestart) {
+                        Button {
+                            guard !didTriggerAction else { return }
+                            didTriggerAction = true
+                            onRestart()
+                        } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "arrow.counterclockwise")
                                 Text("RACE AGAIN")
@@ -87,7 +97,8 @@ struct GameOverView: View {
                             .font(.system(size: 16, weight: .black))
                             .tracking(1.6)
                             .foregroundStyle(.white)
-                            .frame(width: 220, height: 48)
+                            .frame(width: 224, height: 50)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(

@@ -63,7 +63,7 @@ jobs:
           test -d "$APP_PATH"
           echo "=== Bundled 3D Models ==="
           ls -lh "$APP_PATH/Models"
-          for f in car_m5.obj car_m5.mtl car_hypercar.obj car_hypercar.mtl car_suv.obj car_suv.mtl \
+          for f in car_raptor.obj car_raptor.mtl car_hypercar.obj car_hypercar.mtl car_megacar.obj car_megacar.mtl \
                    traffic_sedan.obj traffic_coupe.obj traffic_suv.obj traffic_truck.obj model_metadata.json; do
             test -f "$APP_PATH/Models/$f" || { echo "Missing bundled asset: $f"; exit 1; }
           done

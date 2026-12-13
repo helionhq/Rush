@@ -1,5 +1,6 @@
 import CoreMotion
 import Foundation
+import os
 import SceneKit
 import UIKit
 import simd
@@ -103,15 +104,17 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     private let reflectorMat = SCNMaterial()
     private var signBoardMats: [SCNMaterial] = []
 
-    // Endless pooled realistic highway chunks
+    // Endless pooled realistic highway chunks (16 chunks = 704m sightline for 600 km/h!)
     private let chunkLength: Float = 44.0
-    private let chunkCount: Int = 13
+    private let chunkCount: Int = 16
     private var roadChunks: [SCNNode] = []
     private var overpassChunkIndices: Set<Int> = [4, 10]
 
+    // Thread-safe active session lock (eliminates render-thread/deinit races!)
+    private let sessionActiveLock = OSAllocatedUnfairLock(initialState: false)
+
     // Timing, Scoring & Crash Reveal
     private var lastFrameTime: TimeInterval = 0
-    private var isActiveRun: Bool = false
     private var isPausedFlag: Bool = false
     private var isGameOverPending: Bool = false
     private var isGameOverShown: Bool = false
@@ -138,6 +141,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     private var slowMoFactor: Float = 1.0
     private var hudSyncAccumulator: TimeInterval = 0.0
     private var overpassEchoBlend: Float = 0.0
+    private var playerFrontWheelSpinRad: Float = 0.0
+    private var playerRearWheelSpinRad: Float = 0.0
 
     // Cached procedural realistic textures (generated once!)
     private lazy var asphaltTexture: UIImage = Self.makeAsphaltTexture()
@@ -162,8 +167,14 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     deinit {
         if let obs = orientationObserver {
             NotificationCenter.default.removeObserver(obs)
+            orientationObserver = nil
         }
-        stopSession()
+        sessionActiveLock.withLock { $0 = false }
+        cmdLock.lock()
+        pendingCommands.removeAll()
+        cmdLock.unlock()
+        motionManager.stopDeviceMotionUpdates()
+        audio.stop()
     }
 
     private func observeOrientationChanges() {
@@ -186,7 +197,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
 
     private func setupScene() {
         cameraObj.zNear = 0.08
-        cameraObj.zFar = 540.0
+        cameraObj.zFar = 640.0
         cameraObj.projectionDirection = .horizontal
         cameraObj.fieldOfView = 84.0
         cameraObj.wantsHDR = true
@@ -236,10 +247,10 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
 
     private func prewarmTrafficPool() {
         let counts: [TrafficVehicleType: Int] = [
-            .sedan: 9,
-            .coupe: 8,
-            .suv: 8,
-            .truck: 4
+            .sedan: 14,
+            .coupe: 12,
+            .suv: 12,
+            .truck: 6
         ]
         for (type, count) in counts {
             var pool: [LoadedVehicleRig] = []
@@ -686,8 +697,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         switch tod {
         case .daylight:
             scene.lightingEnvironment.intensity = 1.35
-            scene.fogStartDistance = 175
-            scene.fogEndDistance = 490
+            scene.fogStartDistance = 210
+            scene.fogEndDistance = 590
             scene.fogColor = UIColor(red: 0.78, green: 0.86, blue: 0.94, alpha: 1.0)
             sunLightNode.light?.color = UIColor(red: 1.0, green: 0.97, blue: 0.91, alpha: 1.0)
             sunLightNode.light?.intensity = 2050
@@ -711,8 +722,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         case .sunset:
             // Realistic warm California / Alpine Golden Hour (NO purple sci-fi tint!)
             scene.lightingEnvironment.intensity = 1.18
-            scene.fogStartDistance = 145
-            scene.fogEndDistance = 445
+            scene.fogStartDistance = 175
+            scene.fogEndDistance = 540
             scene.fogColor = UIColor(red: 0.86, green: 0.64, blue: 0.46, alpha: 1.0)
             sunLightNode.light?.color = UIColor(red: 1.0, green: 0.76, blue: 0.46, alpha: 1.0)
             sunLightNode.light?.intensity = 1650
@@ -736,8 +747,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         case .midnight:
             // Realistic dark motorway night with warm sodium/LED streetlights & crisp headlights
             scene.lightingEnvironment.intensity = 0.75
-            scene.fogStartDistance = 110
-            scene.fogEndDistance = 375
+            scene.fogStartDistance = 135
+            scene.fogEndDistance = 460
             scene.fogColor = UIColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 1.0)
             sunLightNode.light?.color = UIColor(red: 0.68, green: 0.78, blue: 0.94, alpha: 1.0)
             sunLightNode.light?.intensity = 520
@@ -788,7 +799,12 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
 
         // Rebuild player vehicle rig cleanly on render thread
         playerRig?.rootNode.removeFromParentNode()
-        let rimTint: UIColor? = (config.car.id == "m5") ? UIColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 1.0) : nil
+        let rimTint: UIColor?
+        switch config.car.id {
+        case "raptor":  rimTint = UIColor(red: 0.44, green: 0.38, blue: 0.30, alpha: 1.0)
+        case "megacar": rimTint = UIColor(red: 0.62, green: 0.66, blue: 0.74, alpha: 1.0)
+        default:        rimTint = nil
+        }
         let rig = ModelLoader.shared.instantiateVehicle(modelName: config.car.modelName, isPlayer: true, rimTint: rimTint)
         rig.applyPaint(config.paint)
         rig.setCockpitMode(config.cameraPreset == .cockpit)
@@ -832,6 +848,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         gameOverDelayTimer = 0
         seatGOffsetZ = 0
         overpassEchoBlend = 0
+        playerFrontWheelSpinRad = 0
+        playerRearWheelSpinRad = 0
 
         snapCameraToPreset(config.cameraPreset)
 
@@ -845,7 +863,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         tiltCalibrated = false
         inputLock.unlock()
 
-        isActiveRun = true
+        sessionActiveLock.withLock { $0 = true }
         isPausedFlag = false
         isGameOverPending = false
         isGameOverShown = false
@@ -952,13 +970,26 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     }
 
     func stopSession() {
-        DispatchQueue.main.async {
-            UIApplication.shared.isIdleTimerDisabled = false
-        }
+        sessionActiveLock.withLock { $0 = false }
+        cmdLock.lock()
+        pendingCommands.removeAll()
+        cmdLock.unlock()
+
         motionManager.stopDeviceMotionUpdates()
         audio.stop()
-        enqueueOnRenderThread { [weak self] in
-            self?.isActiveRun = false
+
+        let view = scnView
+        scnView = nil
+        let cleanupUI = {
+            UIApplication.shared.isIdleTimerDisabled = false
+            view?.isPlaying = false
+            view?.rendersContinuously = false
+            view?.delegate = nil
+        }
+        if Thread.isMainThread {
+            cleanupUI()
+        } else {
+            DispatchQueue.main.async(execute: cleanupUI)
         }
     }
 
@@ -1061,7 +1092,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         cmdLock.unlock()
         for cmd in cmds { cmd() }
 
-        guard isActiveRun else { return }
+        guard sessionActiveLock.withLock({ $0 }) else { return }
 
         if lastFrameTime == 0 {
             lastFrameTime = time
@@ -1070,7 +1101,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         let rawDt = Float(min(max(time - lastFrameTime, 0.001), 0.05))
         lastFrameTime = time
 
-        if isPausedFlag { return }
+        if isPausedFlag || isGameOverShown { return }
 
         // Smooth dramatic slow-mo crash reveal (1.25s) ONLY on final life Game Over!
         let dt: Float
@@ -1080,6 +1111,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             gameOverDelayTimer -= rawDt
             if gameOverDelayTimer <= 0 && !isGameOverShown {
                 presentGameOverOverlay()
+                return
             }
         } else {
             dt = rawDt
@@ -1134,7 +1166,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
                 haptics.playDownshift()
             }
             if physEvents.overrunPop {
-                audio.triggerOverrunCrackles(withBOV: physics.car.engineProfile == .twinTurboV8)
+                audio.triggerOverrunCrackles(withBOV: physics.car.engineProfile == .hyperJetV12)
             }
             if physEvents.onRumbleStrip {
                 haptics.playRumblePulse(now: time)
@@ -1281,7 +1313,17 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             rig.rootNode.eulerAngles.y = isCockpit ? physics.visualYawRad * 0.35 : physics.visualYawRad
             rig.bodyTiltNode.eulerAngles.z = isCockpit ? physics.bodyRollRad * 0.45 : physics.bodyRollRad
             rig.bodyTiltNode.eulerAngles.x = isCockpit ? physics.bodyPitchRad * 0.55 : physics.bodyPitchRad
-            rig.updateWheels(spinRad: physics.wheelSpinRad, frontSteerRad: physics.frontWheelSteerRad)
+            let frontR = max(rig.frontWheelRadius ?? physics.car.wheelRadius, 0.25)
+            let rearR = max(rig.rearWheelRadius ?? physics.car.wheelRadius, 0.25)
+            playerFrontWheelSpinRad += (physics.speedMPS / frontR) * dt
+            playerRearWheelSpinRad += (physics.speedMPS / rearR) * dt
+            if playerFrontWheelSpinRad > Float.pi * 200 { playerFrontWheelSpinRad -= Float.pi * 200 }
+            if playerRearWheelSpinRad > Float.pi * 200 { playerRearWheelSpinRad -= Float.pi * 200 }
+            rig.updateWheels(
+                frontSpinRad: playerFrontWheelSpinRad,
+                rearSpinRad: playerRearWheelSpinRad,
+                frontSteerRad: physics.frontWheelSteerRad
+            )
             rig.setBrakeLights(active: physics.isBraking)
             rig.setExhaustFlames(intensity: physics.exhaustFlameIntensity)
 
@@ -1374,6 +1416,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
 
     private func presentGameOverOverlay() {
         isGameOverShown = true
+        updateAudio(muted: true, onRumble: false, onLimiter: false, volumeScale: 0.0)
         let finalScore = Int(scoreAccumulator)
         let mode = activeConfig.trafficMode
         let isNewBest = RunHUDState.saveBestScore(finalScore, for: mode)
@@ -1384,7 +1427,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         let threads = threadNeedlesCount
         let bCombo = bestCombo
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
             UIApplication.shared.isIdleTimerDisabled = false
             self.hud.livesRemaining = 0
             self.hud.score = finalScore
@@ -1395,6 +1439,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             self.hud.threadNeedlesCount = threads
             self.hud.bestCombo = bCombo
             self.hud.isNewBest = isNewBest
+            self.hud.damageFlashAlpha = 0.0
+            self.hud.speedLineIntensity = 0.0
             self.hud.isGameOver = true
         }
     }
@@ -1488,7 +1534,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
 
         // Subtle realistic road tremor + impact shake (strictly bounded, NEVER rotates camera sideways!)
         let isCockpit = (activeConfig.cameraPreset == .cockpit)
-        let highSpeedShake = max(0.0, (speedKmh - 210.0) / 190.0) * (isCockpit ? 0.006 : 0.014)
+        let highSpeedShake = min(1.35, max(0.0, (speedKmh - 210.0) / 220.0)) * (isCockpit ? 0.0075 : 0.016)
         let totalShake = highSpeedShake + crashShakeIntensity * (isCockpit ? 0.085 : 0.24)
         let nx = valueNoise1D(Float(time * 24.0)) * totalShake
         let ny = valueNoise1D(Float(time * 29.0 + 37.3)) * totalShake * 0.72
@@ -1555,7 +1601,7 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
         let lives = livesRemaining
         let invuln = physics.isInvulnerable
         let dmgAlpha = Double(damageFlash)
-        let speedLines = Double(min(max((physics.speedKmh - 235.0) / 165.0, 0.0), 1.0))
+        let speedLines = Double(min(max((physics.speedKmh - 235.0) / 260.0, 0.0), 1.0))
         let cCount = comboCount
         let cMult = currentComboMultiplier()
         let cTimerFrac = Double(comboTimer / comboDuration)
@@ -1563,7 +1609,8 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
 
         let freezeFinalStats = isGameOverShown
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.sessionActiveLock.withLock({ $0 }) else { return }
             if self.hud.speedKmh != speedInt { self.hud.speedKmh = speedInt }
             if abs(self.hud.rpmNormalized - rpmNorm) > 0.008 { self.hud.rpmNormalized = rpmNorm }
             if self.hud.rpmValue != rpmVal { self.hud.rpmValue = rpmVal }
@@ -1572,10 +1619,9 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
             if self.hud.isRedline != redline { self.hud.isRedline = redline }
             if self.hud.isBraking != braking { self.hud.isBraking = braking }
             if self.hud.isBoostSurge != surge { self.hud.isBoostSurge = surge }
-            if abs(self.hud.damageFlashAlpha - dmgAlpha) > 0.015 { self.hud.damageFlashAlpha = dmgAlpha }
-            if abs(self.hud.speedLineIntensity - speedLines) > 0.015 { self.hud.speedLineIntensity = speedLines }
-
             if !freezeFinalStats {
+                if abs(self.hud.damageFlashAlpha - dmgAlpha) > 0.015 { self.hud.damageFlashAlpha = dmgAlpha }
+                if abs(self.hud.speedLineIntensity - speedLines) > 0.015 { self.hud.speedLineIntensity = speedLines }
                 if self.hud.score != scoreVal { self.hud.score = scoreVal }
                 if abs(self.hud.distanceKm - distKm) > 0.009 { self.hud.distanceKm = distKm }
                 if self.hud.topSpeedKmh != topSpd { self.hud.topSpeedKmh = topSpd }
