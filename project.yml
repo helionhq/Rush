@@ -1,0 +1,49 @@
+name: Rush
+options:
+  bundleIdPrefix: com.rushgame
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    ENABLE_BITCODE: NO
+
+targets:
+  Rush:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Rush/App
+        excludes:
+          - Info.plist
+      - path: Rush/Models
+      - path: Rush/Engine
+      - path: Rush/Views
+      - path: Rush/Resources/Assets.xcassets
+      - path: Rush/Resources/Models
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        INFOPLIST_FILE: Rush/App/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.rushgame.rush
+        PRODUCT_NAME: Rush
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 1.0.0
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+    dependencies:
+      - sdk: SceneKit.framework
+      - sdk: ModelIO.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMotion.framework
+      - sdk: UIKit.framework
+      - sdk: SwiftUI.framework

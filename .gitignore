@@ -1,0 +1,7 @@
+build/
+Rush.xcodeproj/
+tools/previews/
+__pycache__/
+*.pyc
+.DS_Store
+*.ipa

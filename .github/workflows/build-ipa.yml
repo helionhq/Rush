@@ -1,0 +1,127 @@
+name: Build & Release Rush iOS IPA
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional custom release tag (leave blank for automatic v1.0.<run_number>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-release:
+    name: macOS iOS Build & IPA Release
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release app for iOS
+        run: |
+          xcodebuild \
+            -project Rush.xcodeproj \
+            -scheme Rush \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify bundled 3D models & package unsigned IPA for Sideloadly
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Rush.app"
+          test -d "$APP_PATH"
+          echo "=== Bundled 3D Models ==="
+          ls -lh "$APP_PATH/Models"
+          for f in car_m5.obj car_m5.mtl car_hypercar.obj car_hypercar.mtl car_suv.obj car_suv.mtl \
+                   traffic_sedan.obj traffic_coupe.obj traffic_suv.obj traffic_truck.obj model_metadata.json; do
+            test -f "$APP_PATH/Models/$f" || { echo "Missing bundled asset: $f"; exit 1; }
+          done
+
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../Rush-unsigned.ipa Payload
+          cd ..
+          shasum -a 256 Rush-unsigned.ipa > Rush-unsigned.ipa.sha256
+          ls -lh Rush-unsigned.ipa Rush-unsigned.ipa.sha256
+
+      - name: Upload Rush-unsigned.ipa workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rush-unsigned-ipa-${{ github.run_number }}
+          path: |
+            build/Rush-unsigned.ipa
+            build/Rush-unsigned.ipa.sha256
+          retention-days: 30
+
+      - name: Create GitHub Release (on push / PR merge to main or manual dispatch)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUSTOM_TAG: ${{ inputs.release_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ -n "$CUSTOM_TAG" ]; then
+            TAG="$CUSTOM_TAG"
+            if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              EXISTING_SHA=$(git rev-parse "refs/tags/$TAG^{commit}")
+              if [ "$EXISTING_SHA" != "$GITHUB_SHA" ]; then
+                echo "Error: existing tag '$TAG' points to $EXISTING_SHA, not built commit $GITHUB_SHA." >&2
+                exit 1
+              fi
+            fi
+          else
+            TAG="v1.0.${RUN_NUMBER}"
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          printf '%s\n' \
+            "## Rush iOS Build \`${TAG}\` (\`${SHORT_SHA}\`)" \
+            "" \
+            "Unsigned iOS \`Rush-unsigned.ipa\` built automatically on macOS Xcode for sideloading via **Sideloadly**." \
+            "" \
+            "### Install on iPhone (No Paid Apple Developer Account Required)" \
+            "1. Download **\`Rush-unsigned.ipa\`** from the Assets below." \
+            "2. Connect your iPhone to Windows/macOS and open **Sideloadly**." \
+            "3. Drag \`Rush-unsigned.ipa\` into Sideloadly, enter your Apple ID, and click **Start**." \
+            "4. On iPhone: **Settings → General → VPN & Device Management** → Trust your Apple ID → launch **Rush**." \
+            > build/release_notes.md
+
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            build/Rush-unsigned.ipa \
+            build/Rush-unsigned.ipa.sha256 \
+            --title "Rush ${TAG}" \
+            --notes-file build/release_notes.md \
+            --generate-notes
