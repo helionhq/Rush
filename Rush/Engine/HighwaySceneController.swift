@@ -856,6 +856,9 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
     private func snapCameraToPreset(_ preset: CameraPreset) {
         let car = physics.car
         playerRig?.setCockpitMode(preset == .cockpit)
+        if preset == .cockpit {
+            playerRig?.rootNode.opacity = 1.0
+        }
         switch preset {
         case .cockpit:
             let eye = playerRig?.cockpitRig?.eyeLocalPosition ?? SCNVector3(-0.28, car.visualHeight * 0.84, 0.08)
@@ -1291,11 +1294,14 @@ final class HighwaySceneController: NSObject, SCNSceneRendererDelegate {
                     time: time
                 )
                 rig.rootNode.opacity = 1.0
-            } else if physics.isInvulnerable && !isGameOverPending {
-                let blink = sin(time * 24.0) > -0.25
-                rig.rootNode.opacity = blink ? 1.0 : 0.45
             } else {
-                rig.rootNode.opacity = 1.0
+                rig.cockpitRig?.stepPaddleDecay(dt: dt)
+                if physics.isInvulnerable && !isGameOverPending {
+                    let blink = sin(time * 24.0) > -0.25
+                    rig.rootNode.opacity = blink ? 1.0 : 0.45
+                } else {
+                    rig.rootNode.opacity = 1.0
+                }
             }
         }
 

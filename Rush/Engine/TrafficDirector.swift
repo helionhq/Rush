@@ -347,10 +347,11 @@ final class TrafficDirector {
             cars[i].posZ += relVel * dt
             cars[i].wheelSpinRad += (cars[i].speedMPS / cars[i].type.wheelRadius) * dt
 
-            // Headway braking (matches BOTH laneIndex & targetLaneIndex so merging cars never overlap!)
+            // Headway braking (matches BOTH laneIndex & targetLaneIndex, plus spatial occupancy for wrecks!)
             var braking = false
             if let leadIdx = closestCarAheadInLane(forIndex: i) {
-                let gap = (cars[i].posZ - cars[i].type.halfLength) - (cars[leadIdx].posZ + cars[leadIdx].type.halfLength)
+                let leadHalfL = rotatedHalfLength(for: cars[leadIdx])
+                let gap = (cars[i].posZ - cars[i].type.halfLength) - (cars[leadIdx].posZ + leadHalfL)
                 let desiredGap: Float = 15.0
                 if gap < desiredGap {
                     let targetSpeed = min(cars[i].speedMPS, cars[leadIdx].speedMPS * 0.94)
@@ -773,14 +774,27 @@ final class TrafficDirector {
 
     private func closestCarAheadInLane(forIndex idx: Int) -> Int? {
         let me = cars[idx]
+        let myHalfW = me.type.halfWidth
+        let myTargetX = HighwayLayout.laneCenters[me.targetLaneIndex]
         var bestIdx: Int?
         var bestDist: Float = 999.0
         for j in cars.indices where j != idx {
-            let sharesLane = (cars[j].laneIndex == me.laneIndex)
-                || (cars[j].targetLaneIndex == me.laneIndex)
-                || (cars[j].laneIndex == me.targetLaneIndex)
-            if sharesLane && cars[j].posZ < me.posZ {
-                let d = me.posZ - cars[j].posZ
+            let other = cars[j]
+            guard other.posZ < me.posZ else { continue }
+            let sharesLane: Bool
+            if other.isWrecked {
+                // Wrecks slide across lanes & spin, so check actual spatial lateral occupancy rather than pre-crash lane indices!
+                let wreckHalfW = rotatedHalfWidth(for: other)
+                let minClearX = myHalfW + wreckHalfW + 0.25
+                sharesLane = abs(other.posX - me.posX) < minClearX
+                    || (me.targetLaneIndex != me.laneIndex && abs(other.posX - myTargetX) < minClearX)
+            } else {
+                sharesLane = (other.laneIndex == me.laneIndex)
+                    || (other.targetLaneIndex == me.laneIndex)
+                    || (other.laneIndex == me.targetLaneIndex)
+            }
+            if sharesLane {
+                let d = me.posZ - other.posZ
                 if d < bestDist {
                     bestDist = d
                     bestIdx = j

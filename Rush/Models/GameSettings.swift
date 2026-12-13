@@ -189,8 +189,12 @@ final class GameSettings: ObservableObject {
         let savedLives = defaults.integer(forKey: "rush.maxLives")
         self.maxLives = (savedLives == 3 || savedLives == 5) ? savedLives : 3
         self.controlScheme = ControlScheme(rawValue: defaults.string(forKey: "rush.controlScheme") ?? "") ?? .buttons
-        self.cameraPreset = CameraPreset(rawValue: defaults.string(forKey: "rush.cameraPresetV2") ?? "") ?? .cockpit
-        self.timeOfDay = TimeOfDay(rawValue: defaults.string(forKey: "rush.timeOfDayV2") ?? "") ?? .daylight
+        self.cameraPreset = CameraPreset(rawValue: defaults.string(forKey: "rush.cameraPresetV2") ?? "")
+            ?? CameraPreset(rawValue: defaults.string(forKey: "rush.cameraPreset") ?? "")
+            ?? .cockpit
+        self.timeOfDay = TimeOfDay(rawValue: defaults.string(forKey: "rush.timeOfDayV2") ?? "")
+            ?? TimeOfDay(rawValue: defaults.string(forKey: "rush.timeOfDay") ?? "")
+            ?? .daylight
         self.autoGas = defaults.bool(forKey: "rush.autoGas")
         self.manualShifting = defaults.bool(forKey: "rush.manualShifting")
         self.soundVolume = defaults.object(forKey: "rush.soundVolume") != nil ? defaults.float(forKey: "rush.soundVolume") : 0.88

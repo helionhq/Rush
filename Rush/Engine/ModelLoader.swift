@@ -191,7 +191,8 @@ final class ModelLoader {
     func instantiateVehicle(
         modelName: String,
         isPlayer: Bool,
-        rimTint: UIColor? = nil
+        rimTint: UIColor? = nil,
+        includeCockpit: Bool = true
     ) -> LoadedVehicleRig {
         let template = loadTemplateNode(named: modelName)
         let clonedContent = template.clone()
@@ -351,9 +352,9 @@ final class ModelLoader {
         shadowNode.castsShadow = false
         rootNode.addChildNode(shadowNode)
 
-        // Build bespoke 3D Driver Cockpit inside player vehicles
+        // Build bespoke 3D Driver Cockpit inside playable race vehicles (skip for Garage previews!)
         var cockpit: CockpitRig?
-        if isPlayer {
+        if isPlayer && includeCockpit {
             let carID: String
             if modelName.contains("hypercar") {
                 carID = "hypercar"

@@ -555,7 +555,12 @@ private struct GarageShowroom3DView: UIViewRepresentable {
                 currentCarID = car.id
                 currentRig?.rootNode.removeFromParentNode()
                 let rimTint: UIColor? = (car.id == "m5") ? UIColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 1.0) : nil
-                let rig = ModelLoader.shared.instantiateVehicle(modelName: car.modelName, isPlayer: true, rimTint: rimTint)
+                let rig = ModelLoader.shared.instantiateVehicle(
+                    modelName: car.modelName,
+                    isPlayer: true,
+                    rimTint: rimTint,
+                    includeCockpit: false
+                )
                 rig.applyPaint(paint)
                 rig.setCockpitMode(false)
                 rig.setBrakeLights(active: false)

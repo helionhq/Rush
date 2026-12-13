@@ -450,6 +450,19 @@ final class CockpitRig {
         paddleKickTimer = 0.14
     }
 
+    /// Advances/expires the paddle pull timer without touching RPM LED or tachometer materials.
+    func stepPaddleDecay(dt: Float) {
+        if paddleKickTimer > 0 {
+            paddleKickTimer = max(0, paddleKickTimer - dt)
+            let pull = (paddleKickTimer / 0.14) * 0.012
+            rightPaddleNode.position.z = -0.024 + (paddleKickSide > 0 ? pull : 0)
+            leftPaddleNode.position.z = -0.024 + (paddleKickSide < 0 ? pull : 0)
+        } else {
+            rightPaddleNode.position.z = -0.024
+            leftPaddleNode.position.z = -0.024
+        }
+    }
+
     func update(
         dt: Float,
         steerInputNormalized: Float,
@@ -462,15 +475,7 @@ final class CockpitRig {
         steeringWheelPivot.eulerAngles.z = wheelAngle
 
         // Subtle shift paddle pull animation
-        if paddleKickTimer > 0 {
-            paddleKickTimer = max(0, paddleKickTimer - dt)
-            let pull = (paddleKickTimer / 0.14) * 0.012
-            rightPaddleNode.position.z = -0.024 + (paddleKickSide > 0 ? pull : 0)
-            leftPaddleNode.position.z = -0.024 + (paddleKickSide < 0 ? pull : 0)
-        } else {
-            rightPaddleNode.position.z = -0.024
-            leftPaddleNode.position.z = -0.024
-        }
+        stepPaddleDecay(dt: dt)
 
         // Update 7 top-rim steering wheel RPM shift LEDs (only touch materials when count changes!)
         let ledCount = wheelShiftLEDs.count

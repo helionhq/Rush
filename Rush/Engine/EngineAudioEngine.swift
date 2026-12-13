@@ -480,7 +480,8 @@ final class EngineAudioEngine {
                 if self.enginePhase > twoPi * 1024.0 { self.enginePhase -= twoPi * 1024.0 }
 
                 self.subPhase += twoPi * (fundamentalHz * 0.5) * Double(invSR)
-                if self.subPhase > twoPi * 1024.0 { self.subPhase -= twoPi * 1024.0 }
+                // Wrap at 1000 full cycles so 1.0x, 0.5x, and V10 0.4x multipliers stay phase-continuous!
+                if self.subPhase > twoPi * 1000.0 { self.subPhase -= twoPi * 1000.0 }
 
                 // Per-firing-event normalized cycle [0, 1) for realistic asymmetric cylinder combustion spikes!
                 self.cyclePhase += fundamentalHz * Double(invSR)
