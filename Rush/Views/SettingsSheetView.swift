@@ -50,7 +50,14 @@ struct SettingsSheetView: View {
 
                     Picker("Default Camera", selection: $settings.cameraPreset) {
                         ForEach(CameraPreset.allCases) { preset in
-                            Text(preset.shortLabel).tag(preset)
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker("Time of Day", selection: $settings.timeOfDay) {
+                        ForEach(TimeOfDay.allCases) { tod in
+                            Text(tod.title).tag(tod)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -76,7 +83,7 @@ struct SettingsSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                        .fontWeight(.bold)
+                        .buttonStyle(.glassProminent)
                 }
             }
         }

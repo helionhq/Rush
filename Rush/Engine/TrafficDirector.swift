@@ -33,6 +33,24 @@ enum TrafficVehicleType: String, CaseIterable {
         case .truck: return 0.44
         }
     }
+
+    var mass: Float {
+        switch self {
+        case .coupe: return 0.95
+        case .sedan: return 1.05
+        case .suv: return 1.42
+        case .truck: return 2.45
+        }
+    }
+}
+
+struct CollisionImpactInfo {
+    let car: TrafficCarState
+    let contactX: Float
+    let contactZ: Float
+    let overlapRatio: Float      // 0.08 (sideswipe) ... 1.0 (square rear-end)
+    let relativeSpeedMPS: Float
+    let trafficMass: Float
 }
 
 struct TrafficCarState {
@@ -51,9 +69,18 @@ struct TrafficCarState {
     var blinkerPhase: Float = 0.0
     var isBraking: Bool = false
 
-    // Hit impulse when struck by player
+    // Real collision physics state when struck by player (spin-out, skid, bounce, roll/pitch!)
+    var isWrecked: Bool = false
+    var wreckTimer: Float = 0.0
     var hitLatVel: Float = 0.0
-    var hitYawKick: Float = 0.0
+    var hitYawAngle: Float = 0.0
+    var hitYawVel: Float = 0.0
+    var hitRollRad: Float = 0.0
+    var hitRollVel: Float = 0.0
+    var hitPitchRad: Float = 0.0
+    var hitPitchVel: Float = 0.0
+    var hitBounceY: Float = 0.0
+    var hitVelY: Float = 0.0
 
     var passedPlayer: Bool = false
     var dopplerTriggered: Bool = false
@@ -81,7 +108,8 @@ struct TrafficPassEvent {
 }
 
 struct TrafficStepResult {
-    var collidedCar: TrafficCarState?
+    var collisionImpact: CollisionImpactInfo?
+    var secondarySparkPoints: [(x: Float, y: Float, z: Float)] = []
     var passEvents: [TrafficPassEvent] = []
     var dopplerWhooshes: [(pan: Float, relSpeed: Float)] = []
     var spawnedCars: [TrafficCarState] = []
@@ -212,24 +240,118 @@ final class TrafficDirector {
             distanceUntilNextWave = nextWaveSpacing(playerSpeedMPS: playerSpeedMPS)
         }
 
-        // 3. Move traffic, enforce safe headway (with real brake lights!), handle TTA-gated lane changes
+        // 3. Move traffic, step wreck/spin-out physics, enforce safe headway, handle TTA-gated lane changes
         for i in cars.indices {
+            if cars[i].isWrecked {
+                cars[i].wreckTimer += dt
+                cars[i].blinkerDirection = 2 // Hazard flashers!
+                cars[i].blinkerPhase += dt * 7.5
+                cars[i].isBraking = true
+
+                // Tire skid deceleration increases dramatically when car slides sideways!
+                let sidewaysFactor = abs(sin(cars[i].hitYawAngle))
+                let skidDecel: Float = 9.5 + sidewaysFactor * 16.5
+                cars[i].speedMPS = max(0.0, cars[i].speedMPS - skidDecel * dt)
+
+                let relVel = playerSpeedMPS - cars[i].speedMPS
+                cars[i].posZ += relVel * dt
+                cars[i].wheelSpinRad += (cars[i].speedMPS / cars[i].type.wheelRadius) * dt * max(0.15, 1.0 - sidewaysFactor * 0.85)
+
+                // Lateral slide + angular spin integration with realistic tire friction damping
+                cars[i].posX += cars[i].hitLatVel * dt
+                cars[i].hitLatVel *= exp(-dt * (1.85 + sidewaysFactor * 0.9))
+                cars[i].hitYawAngle += cars[i].hitYawVel * dt
+                cars[i].hitYawVel *= exp(-dt * 1.95)
+                cars[i].visualYawRad = cars[i].hitYawAngle
+
+                // Spring-damper suspension roll & pitch response
+                let rollForce = -cars[i].hitRollRad * 42.0 - cars[i].hitRollVel * 5.8
+                cars[i].hitRollVel += rollForce * dt
+                cars[i].hitRollRad += cars[i].hitRollVel * dt
+
+                let pitchForce = -cars[i].hitPitchRad * 48.0 - cars[i].hitPitchVel * 6.5
+                cars[i].hitPitchVel += pitchForce * dt
+                cars[i].hitPitchRad += cars[i].hitPitchVel * dt
+
+                // Vertical suspension hop & settle
+                if cars[i].hitBounceY > 0.0 || cars[i].hitVelY != 0.0 {
+                    cars[i].hitVelY -= 18.0 * dt
+                    cars[i].hitBounceY += cars[i].hitVelY * dt
+                    if cars[i].hitBounceY <= 0.0 {
+                        cars[i].hitBounceY = 0.0
+                        if abs(cars[i].hitVelY) > 0.45 {
+                            cars[i].hitVelY = -cars[i].hitVelY * 0.25
+                        } else {
+                            cars[i].hitVelY = 0.0
+                        }
+                    }
+                }
+
+                // Jersey barrier wall ricochet + sparks! Use rotated half-width so sideways wrecks never clip through the wall.
+                let effHalfW = rotatedHalfWidth(for: cars[i])
+                let wallLim = max(0.5, HighwayLayout.barrierInnerFaceX - effHalfW - 0.06)
+                if cars[i].posX > wallLim {
+                    cars[i].posX = wallLim
+                    if cars[i].hitLatVel > 1.8 {
+                        result.secondarySparkPoints.append((x: HighwayLayout.barrierInnerFaceX - 0.1, y: 0.65, z: cars[i].posZ))
+                        cars[i].hitLatVel = -cars[i].hitLatVel * 0.46
+                        cars[i].hitYawVel = -cars[i].hitYawVel * 0.45 - 1.5
+                        cars[i].hitRollVel += 2.8
+                    } else {
+                        cars[i].hitLatVel = min(0, cars[i].hitLatVel)
+                    }
+                } else if cars[i].posX < -wallLim {
+                    cars[i].posX = -wallLim
+                    if cars[i].hitLatVel < -1.8 {
+                        result.secondarySparkPoints.append((x: -HighwayLayout.barrierInnerFaceX + 0.1, y: 0.65, z: cars[i].posZ))
+                        cars[i].hitLatVel = -cars[i].hitLatVel * 0.46
+                        cars[i].hitYawVel = -cars[i].hitYawVel * 0.45 + 1.5
+                        cars[i].hitRollVel -= 2.8
+                    } else {
+                        cars[i].hitLatVel = max(0, cars[i].hitLatVel)
+                    }
+                }
+
+                // Secondary traffic-to-traffic bump using rotated 2D OBB footprint so sideways wrecks trigger accurate contacts!
+                let effHalfL = rotatedHalfLength(for: cars[i])
+                for j in cars.indices where j != i && !cars[j].isWrecked {
+                    let otherHalfW = rotatedHalfWidth(for: cars[j])
+                    let otherHalfL = rotatedHalfLength(for: cars[j])
+                    let dz = abs(cars[i].posZ - cars[j].posZ)
+                    let dx = cars[j].posX - cars[i].posX
+                    // Fast rotated AABB broadphase followed by exact 2D OBB SAT check
+                    if dz < (effHalfL + otherHalfL - 0.20)
+                        && abs(dx) < (effHalfW + otherHalfW - 0.12)
+                        && obbOverlaps(
+                            ax: cars[i].posX, az: cars[i].posZ, ahw: cars[i].type.halfWidth - 0.06, ahl: cars[i].type.halfLength - 0.10, aYaw: cars[i].visualYawRad,
+                            bx: cars[j].posX, bz: cars[j].posZ, bhw: cars[j].type.halfWidth - 0.06, bhl: cars[j].type.halfLength - 0.10, bYaw: cars[j].visualYawRad
+                        )
+                    {
+                        let pushDir: Float = (dx >= 0) ? 1.0 : -1.0
+                        cars[j].isWrecked = true
+                        // Do NOT set collidedWithPlayer here: player has not struck cars[j], so it stays collidable after invulnerability ends!
+                        cars[j].passedPlayer = true
+                        cars[j].hitYawAngle = cars[j].visualYawRad
+                        cars[j].hitLatVel = pushDir * max(5.5, abs(cars[i].hitLatVel) * 0.72)
+                        cars[j].hitYawVel = pushDir * Float.random(in: 2.2...4.2)
+                        cars[j].hitRollVel = -pushDir * 2.4
+                        cars[j].speedMPS = max(10.0, cars[j].speedMPS + (cars[i].speedMPS - cars[j].speedMPS) * 0.45)
+                        cars[i].hitLatVel = -pushDir * max(2.2, abs(cars[i].hitLatVel) * 0.35)
+                        result.secondarySparkPoints.append((x: (cars[i].posX + cars[j].posX) * 0.5, y: 0.68, z: (cars[i].posZ + cars[j].posZ) * 0.5))
+                    }
+                }
+                continue
+            }
+
             let relVel = playerSpeedMPS - cars[i].speedMPS
             cars[i].posZ += relVel * dt
             cars[i].wheelSpinRad += (cars[i].speedMPS / cars[i].type.wheelRadius) * dt
 
-            // Apply knockback drift if this traffic car was recently struck
-            if abs(cars[i].hitLatVel) > 0.05 || abs(cars[i].hitYawKick) > 0.005 {
-                cars[i].posX += cars[i].hitLatVel * dt
-                cars[i].posX = min(max(cars[i].posX, -HighwayLayout.shoulderStartX), HighwayLayout.shoulderStartX)
-                cars[i].hitLatVel *= exp(-dt * 4.0)
-                cars[i].hitYawKick *= exp(-dt * 4.5)
-            }
-
-            // Headway braking (matches BOTH laneIndex & targetLaneIndex so merging cars never overlap!)
+            // Headway braking (matches BOTH laneIndex & targetLaneIndex, plus spatial occupancy for wrecks!)
             var braking = false
             if let leadIdx = closestCarAheadInLane(forIndex: i) {
-                let gap = (cars[i].posZ - cars[i].type.halfLength) - (cars[leadIdx].posZ + cars[leadIdx].type.halfLength)
+                let leadHalfL = rotatedHalfLength(for: cars[leadIdx])
+                let gap = (cars[i].posZ - cars[i].type.halfLength) - (cars[leadIdx].posZ + leadHalfL)
                 let desiredGap: Float = 15.0
                 if gap < desiredGap {
                     let targetSpeed = min(cars[i].speedMPS, cars[leadIdx].speedMPS * 0.94)
@@ -257,8 +379,10 @@ final class TrafficDirector {
         for i in cars.indices {
             let car = cars[i]
             let relSpeed = playerSpeedMPS - car.speedMPS
+            let carHalfW = rotatedHalfWidth(for: car)
+            let carHalfL = rotatedHalfLength(for: car)
             let latCenterDist = abs(playerX - car.posX)
-            let latGap = latCenterDist - (playerHalfW + car.type.halfWidth)
+            let latGap = latCenterDist - (playerHalfW + carHalfW)
 
             // Anticipatory Doppler whoosh trigger ~0.12s BEFORE arriving alongside so peak hits right at mirror!
             if !cars[i].dopplerTriggered && relSpeed > 18.0 && latGap < 3.8 && latGap > -0.1 {
@@ -271,7 +395,7 @@ final class TrafficDirector {
                 }
             }
 
-            let zOverlap = abs(car.posZ) < (playerHalfL + car.type.halfLength - 0.16)
+            let zOverlap = abs(car.posZ) < (playerHalfL + carHalfL - 0.16)
 
             if zOverlap {
                 // Classify rear approaches on overlap entry and preserve exemption until full separation!
@@ -285,17 +409,64 @@ final class TrafficDirector {
                     cars[i].passSide = (car.posX < playerX) ? -1 : 1
                 }
 
-                // Always mark body-overlapping passes as unscorable even while invulnerable!
+                // Exact rotated OBB overlap check when a traffic car is visibly turned/spinning;
+                // preserves crisp standard lateral threshold for straight-ahead traffic.
+                let isCollidingBody: Bool
                 if latGap < -0.06 {
+                    if abs(car.visualYawRad) > 0.08 {
+                        isCollidingBody = obbOverlaps(
+                            ax: playerX, az: 0.0, ahw: playerHalfW - 0.03, ahl: playerHalfL - 0.08, aYaw: 0.0,
+                            bx: car.posX, bz: car.posZ, bhw: car.type.halfWidth - 0.03, bhl: car.type.halfLength - 0.08, bYaw: car.visualYawRad
+                        )
+                    } else {
+                        isCollidingBody = true
+                    }
+                } else {
+                    isCollidingBody = false
+                }
+
+                // Always mark body-overlapping passes as unscorable even while invulnerable!
+                if isCollidingBody {
                     cars[i].crossedCollisionThreshold = true
                     if !cars[i].collidedWithPlayer && !playerInvulnerable && !cars[i].startedOverlapFromBehind {
                         cars[i].collidedWithPlayer = true
                         cars[i].passedPlayer = true
-                        let shoveDir: Float = (car.posX >= playerX) ? 1.0 : -1.0
-                        cars[i].hitLatVel = shoveDir * 4.5
-                        cars[i].hitYawKick = shoveDir * 0.24
-                        cars[i].speedMPS = max(12.0, cars[i].speedMPS - 5.5)
-                        result.collidedCar = cars[i]
+                        cars[i].isWrecked = true
+                        cars[i].isBraking = true
+                        cars[i].blinkerDirection = 2
+                        cars[i].hitYawAngle = cars[i].visualYawRad
+
+                        let latDiff = car.posX - playerX
+                        let shoveDir: Float = (latDiff >= 0) ? 1.0 : -1.0
+                        let combinedW = playerHalfW + carHalfW
+                        let overlapRatio = min(1.0, max(0.08, 1.0 - abs(latDiff) / max(combinedW, 0.1)))
+                        let closing = max(relSpeed, 8.0)
+                        let mass = car.type.mass
+
+                        // Real forward shunt momentum transfer (rear-ending launches traffic car forward before it skids out!)
+                        let forwardImpulse = (closing * (0.46 + 0.44 * overlapRatio)) / mass
+                        cars[i].speedMPS = min(car.speedMPS + min(forwardImpulse, 32.0), playerSpeedMPS * 1.12)
+
+                        // Lateral shove + authentic PIT-maneuver spin torque!
+                        let offCenterFactor: Float = 0.45 + (1.0 - overlapRatio) * 1.15
+                        cars[i].hitLatVel = shoveDir * (7.2 + closing * 0.22 * offCenterFactor) / sqrt(mass)
+                        // Corner clip spins traffic car aggressively across the road; rear-end kicks a dramatic fishtail!
+                        let spinDir: Float = (car.posZ < 0.4) ? -shoveDir : shoveDir
+                        cars[i].hitYawVel = spinDir * (2.6 + closing * 0.085 * offCenterFactor) / sqrt(mass)
+                        cars[i].hitRollVel = -shoveDir * (3.6 + closing * 0.05) / sqrt(mass)
+                        cars[i].hitPitchVel = -(1.8 + overlapRatio * 2.2) / sqrt(mass)
+                        cars[i].hitVelY = min(1.85, (0.55 + closing * 0.024 * overlapRatio) / mass)
+
+                        let contactX = playerX + shoveDir * min(playerHalfW, abs(latDiff) * 0.52)
+                        let contactZ = max(-playerHalfL, min(playerHalfL, car.posZ * 0.5))
+                        result.collisionImpact = CollisionImpactInfo(
+                            car: cars[i],
+                            contactX: contactX,
+                            contactZ: contactZ,
+                            overlapRatio: overlapRatio,
+                            relativeSpeedMPS: closing,
+                            trafficMass: mass
+                        )
                     }
                 }
             } else {
@@ -303,10 +474,10 @@ final class TrafficDirector {
                     cars[i].isCurrentlyOverlappingZ = false
                     cars[i].startedOverlapFromBehind = false
                 }
-                if !cars[i].passedPlayer && car.posZ > (playerHalfL + car.type.halfLength * 0.35) {
+                if !cars[i].passedPlayer && car.posZ > (playerHalfL + carHalfL * 0.35) {
                     cars[i].passedPlayer = true
-                    // Anti-shoulder-farming & exclude any pass that crossed the collision threshold!
-                    if !cars[i].collidedWithPlayer && !cars[i].crossedCollisionThreshold && cars[i].wasOverlappingZ && !playerOnShoulder {
+                    // Anti-shoulder-farming & exclude any pass that crossed the collision threshold or involved a wreck!
+                    if !cars[i].collidedWithPlayer && !cars[i].isWrecked && !cars[i].crossedCollisionThreshold && cars[i].wasOverlappingZ && !playerOnShoulder {
                         let minGap = max(0.0, cars[i].closestLatGapWhilePassing)
                         let pan: Float = Float(cars[i].passSide) * min(1.0, max(0.35, 1.0 - minGap * 0.18))
 
@@ -603,14 +774,27 @@ final class TrafficDirector {
 
     private func closestCarAheadInLane(forIndex idx: Int) -> Int? {
         let me = cars[idx]
+        let myHalfW = me.type.halfWidth
+        let myTargetX = HighwayLayout.laneCenters[me.targetLaneIndex]
         var bestIdx: Int?
         var bestDist: Float = 999.0
         for j in cars.indices where j != idx {
-            let sharesLane = (cars[j].laneIndex == me.laneIndex)
-                || (cars[j].targetLaneIndex == me.laneIndex)
-                || (cars[j].laneIndex == me.targetLaneIndex)
-            if sharesLane && cars[j].posZ < me.posZ {
-                let d = me.posZ - cars[j].posZ
+            let other = cars[j]
+            guard other.posZ < me.posZ else { continue }
+            let sharesLane: Bool
+            if other.isWrecked {
+                // Wrecks slide across lanes & spin, so check actual spatial lateral occupancy rather than pre-crash lane indices!
+                let wreckHalfW = rotatedHalfWidth(for: other)
+                let minClearX = myHalfW + wreckHalfW + 0.25
+                sharesLane = abs(other.posX - me.posX) < minClearX
+                    || (me.targetLaneIndex != me.laneIndex && abs(other.posX - myTargetX) < minClearX)
+            } else {
+                sharesLane = (other.laneIndex == me.laneIndex)
+                    || (other.targetLaneIndex == me.laneIndex)
+                    || (other.laneIndex == me.targetLaneIndex)
+            }
+            if sharesLane {
+                let d = me.posZ - other.posZ
                 if d < bestDist {
                     bestDist = d
                     bestIdx = j
@@ -629,18 +813,18 @@ final class TrafficDirector {
                 let diff = targetX - cars[i].posX
                 let step = min(abs(diff), 2.55 * dt) * (diff >= 0 ? 1.0 : -1.0)
                 cars[i].posX += step
-                cars[i].visualYawRad = -step / max(dt, 0.001) * 0.032 + cars[i].hitYawKick
+                cars[i].visualYawRad = -step / max(dt, 0.001) * 0.032
                 if abs(targetX - cars[i].posX) < 0.04 {
                     cars[i].posX = targetX
                     cars[i].laneIndex = cars[i].targetLaneIndex
                     cars[i].blinkerDirection = 0
-                    cars[i].visualYawRad = cars[i].hitYawKick
+                    cars[i].visualYawRad = 0.0
                 }
             }
             return
         }
 
-        cars[i].visualYawRad = cars[i].visualYawRad * exp(-dt * 10.0) + cars[i].hitYawKick * 0.2
+        cars[i].visualYawRad = cars[i].visualYawRad * exp(-dt * 10.0)
 
         // TTA-gated lane changes: must complete blinker (1.45s) + shift (1.47s) + 1.3s safety buffer BEFORE player arrives!
         guard cars[i].type != .truck, cars[i].posZ < -120.0, cars[i].posZ > -280.0 else { return }
@@ -673,5 +857,49 @@ final class TrafficDirector {
         cars[i].targetLaneIndex = candidate
         cars[i].blinkerDirection = dir
         cars[i].laneChangeTimer = 1.45
+    }
+
+    // MARK: - Rotated 2D Vehicle Footprint & OBB SAT Overlap Helpers
+
+    private func rotatedHalfWidth(for car: TrafficCarState) -> Float {
+        let yaw = car.visualYawRad
+        if abs(yaw) < 0.001 { return car.type.halfWidth }
+        return car.type.halfWidth * abs(cos(yaw)) + car.type.halfLength * abs(sin(yaw))
+    }
+
+    private func rotatedHalfLength(for car: TrafficCarState) -> Float {
+        let yaw = car.visualYawRad
+        if abs(yaw) < 0.001 { return car.type.halfLength }
+        return car.type.halfWidth * abs(sin(yaw)) + car.type.halfLength * abs(cos(yaw))
+    }
+
+    /// Exact 2D Separating Axis Theorem overlap test between two yaw-rotated XZ rectangles.
+    private func obbOverlaps(
+        ax: Float, az: Float, ahw: Float, ahl: Float, aYaw: Float,
+        bx: Float, bz: Float, bhw: Float, bhl: Float, bYaw: Float
+    ) -> Bool {
+        let ca = cos(aYaw), sa = sin(aYaw)
+        let cb = cos(bYaw), sb = sin(bYaw)
+
+        // Local +X (right) and +Z (back) unit axes in XZ for SceneKit eulerAngles.y
+        let arx = ca,  arz = -sa
+        let abx = sa,  abz = ca
+        let brx = cb,  brz = -sb
+        let bbx = sb,  bbz = cb
+
+        let dx = bx - ax
+        let dz = bz - az
+
+        func overlapsOnAxis(_ ux: Float, _ uz: Float) -> Bool {
+            let dist = abs(dx * ux + dz * uz)
+            let rA = ahw * abs(arx * ux + arz * uz) + ahl * abs(abx * ux + abz * uz)
+            let rB = bhw * abs(brx * ux + brz * uz) + bhl * abs(bbx * ux + bbz * uz)
+            return dist < (rA + rB)
+        }
+
+        return overlapsOnAxis(arx, arz)
+            && overlapsOnAxis(abx, abz)
+            && overlapsOnAxis(brx, brz)
+            && overlapsOnAxis(bbx, bbz)
     }
 }

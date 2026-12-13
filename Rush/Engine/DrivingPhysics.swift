@@ -74,6 +74,7 @@ final class DrivingPhysics {
     private(set) var bodyPitchRad: Float = 0.0
     private var pitchVelocity: Float = 0.0
     private(set) var frontWheelSteerRad: Float = 0.0
+    private(set) var steeringWheelNormalized: Float = 0.0
     private(set) var wheelSpinRad: Float = 0.0
     private(set) var exhaustFlameIntensity: Float = 0.0
     private(set) var shiftCameraNodRad: Float = 0.0
@@ -85,6 +86,7 @@ final class DrivingPhysics {
     private var impactLateralVel: Float = 0.0
     private var impactYawKickRad: Float = 0.0
     private var impactSteerCutTimer: Float = 0.0
+    private var wheelKickNormalized: Float = 0.0
 
     var speedKmh: Float { speedMPS * 3.6 }
     var isInvulnerable: Bool { invulnerabilityTimer > 0.0 }
@@ -132,6 +134,7 @@ final class DrivingPhysics {
         self.bodyPitchRad = 0.0
         self.pitchVelocity = 0.0
         self.frontWheelSteerRad = 0.0
+        self.steeringWheelNormalized = 0.0
         self.wheelSpinRad = 0.0
         self.exhaustFlameIntensity = 0.0
         self.shiftCameraNodRad = 0.0
@@ -142,6 +145,7 @@ final class DrivingPhysics {
         self.impactLateralVel = 0.0
         self.impactYawKickRad = 0.0
         self.impactSteerCutTimer = 0.0
+        self.wheelKickNormalized = 0.0
     }
 
     func triggerCleanCutSurge(intensity: Float = 1.0) {
@@ -151,17 +155,31 @@ final class DrivingPhysics {
         shiftFovPulseDeg = max(shiftFovPulseDeg, 1.8 * intensity)
     }
 
-    func applyCollision(trafficX: Float, trafficSpeedMPS: Float) {
-        let postSpeed = max(min(speedMPS * 0.58, max(trafficSpeedMPS * 0.92, 18.0)), 14.0)
-        speedMPS = postSpeed
-        let pushDir: Float = (posX >= trafficX) ? 1.0 : -1.0
-        impactLateralVel = pushDir * 7.8
-        impactYawKickRad = -pushDir * (13.0 * Float.pi / 180.0)
-        impactSteerCutTimer = 0.24
+    /// Subtle aerodynamic wake tug when slicing inches past traffic at 220+ km/h
+    func applyAerodynamicBuffet(side: Float, intensity: Float) {
+        let clamped = min(max(intensity, 0.0), 1.0)
+        wheelKickNormalized += side * 0.075 * clamped
+        rollVelocity += side * 0.18 * clamped
+    }
+
+    func applyCollision(impact: CollisionImpactInfo) {
+        // Momentum-conserving speed loss scaled by impact overlap (sideswipe vs square hit) & traffic vehicle mass!
+        let massFactor = min(1.35, max(0.75, impact.trafficMass * 0.65))
+        let severity = min(1.0, (0.24 + 0.62 * impact.overlapRatio) * massFactor)
+        let retainedFrac = max(0.42, 1.0 - severity * 0.52)
+        let floorSpeed = max(impact.car.speedMPS * 0.65, 16.0)
+        speedMPS = max(speedMPS * retainedFrac, min(speedMPS, floorSpeed))
+
+        let pushDir: Float = (posX >= impact.car.posX) ? 1.0 : -1.0
+        impactLateralVel = pushDir * (6.2 + 3.4 * (1.0 - impact.overlapRatio * 0.5)) * sqrt(massFactor)
+        impactYawKickRad = -pushDir * ((7.5 + 6.5 * impact.overlapRatio) * Float.pi / 180.0)
+        wheelKickNormalized = -pushDir * (0.48 + 0.32 * impact.overlapRatio)
+        impactSteerCutTimer = 0.16
         invulnerabilityTimer = 1.85
         surgeTimer = 0.0
         surgeStrength = 0.0
-        // Cancel any in-progress shift & pending post-shift boost so recovery RPM/gear isn't overwritten!
+
+        // Cancel any in-progress shift & pending post-shift boost so recovery RPM/gear stays accurate
         isShifting = false
         shiftTimer = 0.0
         shiftCooldown = 0.0
@@ -169,7 +187,9 @@ final class DrivingPhysics {
         postShiftIntensity = 0.0
         bufferedManualShiftDir = 0
         bufferedManualShiftTTL = 0.0
-        pitchVelocity -= 1.2
+
+        pitchVelocity -= (0.95 + 1.15 * impact.overlapRatio)
+        rollVelocity += pushDir * (1.45 + 0.9 * (1.0 - impact.overlapRatio))
         selectBestGearForCurrentSpeed()
     }
 
@@ -200,8 +220,9 @@ final class DrivingPhysics {
         exhaustFlameIntensity = max(0, exhaustFlameIntensity - dt * 6.5)
         shiftCameraNodRad *= exp(-dt * 12.0)
         shiftFovPulseDeg *= exp(-dt * 7.5)
-        impactLateralVel *= exp(-dt * 3.4)
-        impactYawKickRad *= exp(-dt * 5.2)
+        impactLateralVel *= exp(-dt * 3.8)
+        impactYawKickRad *= exp(-dt * 5.6)
+        wheelKickNormalized *= exp(-dt * 8.5)
 
         let throttle = min(max(input.throttle, 0.0), 1.0)
         let brake = min(max(input.brake, 0.0), 1.0)
@@ -434,6 +455,10 @@ final class DrivingPhysics {
         let maxWheelLockDeg: Float = 4.2 + 16.0 * (1.0 - smoothstep(10.0, 68.0, speedMPS))
         let targetWheelSteer = -smoothedSteer * (maxWheelLockDeg * Float.pi / 180.0)
         frontWheelSteerRad += (targetWheelSteer - frontWheelSteerRad) * alphaExp(20.0, dt)
+
+        // Cockpit steering wheel angle (-1..+1): tactile driver input + subtle impact/wake kickback
+        let targetWheelNorm = min(max(smoothedSteer * 0.88 + wheelKickNormalized, -1.15), 1.15)
+        steeringWheelNormalized += (targetWheelNorm - steeringWheelNormalized) * alphaExp(19.0, dt)
 
         // Tire scrub intensity during aggressive high-speed lateral carving
         let latRatio = abs(lateralVel / max(car.maxLateralSpeed, 1.0))

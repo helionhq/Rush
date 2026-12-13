@@ -58,41 +58,62 @@ enum ControlScheme: String, CaseIterable, Identifiable, Codable {
 }
 
 enum CameraPreset: String, CaseIterable, Identifiable, Codable {
+    case cockpit = "cockpit"
+    case hood = "hood"
     case chaseClose = "chaseClose"
     case chaseFar = "chaseFar"
-    case hood = "hood"
 
     var id: String { rawValue }
 
     var shortLabel: String {
         switch self {
+        case .cockpit: return "POV"
+        case .hood: return "HOOD"
         case .chaseClose: return "CHASE"
         case .chaseFar: return "WIDE"
-        case .hood: return "HOOD"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .cockpit: return "Driver POV"
+        case .hood: return "Hood"
+        case .chaseClose: return "Chase"
+        case .chaseFar: return "Wide"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .cockpit: return "steeringwheel"
+        case .hood: return "car.fill"
+        case .chaseClose: return "video.fill"
+        case .chaseFar: return "viewfinder"
         }
     }
 
     var next: CameraPreset {
         switch self {
-        case .chaseClose: return .chaseFar
-        case .chaseFar: return .hood
+        case .cockpit: return .hood
         case .hood: return .chaseClose
+        case .chaseClose: return .chaseFar
+        case .chaseFar: return .cockpit
         }
     }
 }
 
 enum TimeOfDay: String, CaseIterable, Identifiable, Codable {
+    case daylight = "daylight"
     case sunset = "sunset"
     case midnight = "midnight"
-    case daylight = "daylight"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .daylight: return "DAY"
         case .sunset: return "DUSK"
         case .midnight: return "NIGHT"
-        case .daylight: return "DAY"
         }
     }
 }
@@ -118,10 +139,10 @@ final class GameSettings: ObservableObject {
         didSet { UserDefaults.standard.set(controlScheme.rawValue, forKey: "rush.controlScheme") }
     }
     @Published var cameraPreset: CameraPreset {
-        didSet { UserDefaults.standard.set(cameraPreset.rawValue, forKey: "rush.cameraPreset") }
+        didSet { UserDefaults.standard.set(cameraPreset.rawValue, forKey: "rush.cameraPresetV2") }
     }
     @Published var timeOfDay: TimeOfDay {
-        didSet { UserDefaults.standard.set(timeOfDay.rawValue, forKey: "rush.timeOfDay") }
+        didSet { UserDefaults.standard.set(timeOfDay.rawValue, forKey: "rush.timeOfDayV2") }
     }
     @Published var autoGas: Bool {
         didSet { UserDefaults.standard.set(autoGas, forKey: "rush.autoGas") }
@@ -168,8 +189,12 @@ final class GameSettings: ObservableObject {
         let savedLives = defaults.integer(forKey: "rush.maxLives")
         self.maxLives = (savedLives == 3 || savedLives == 5) ? savedLives : 3
         self.controlScheme = ControlScheme(rawValue: defaults.string(forKey: "rush.controlScheme") ?? "") ?? .buttons
-        self.cameraPreset = CameraPreset(rawValue: defaults.string(forKey: "rush.cameraPreset") ?? "") ?? .chaseClose
-        self.timeOfDay = TimeOfDay(rawValue: defaults.string(forKey: "rush.timeOfDay") ?? "") ?? .sunset
+        self.cameraPreset = CameraPreset(rawValue: defaults.string(forKey: "rush.cameraPresetV2") ?? "")
+            ?? CameraPreset(rawValue: defaults.string(forKey: "rush.cameraPreset") ?? "")
+            ?? .cockpit
+        self.timeOfDay = TimeOfDay(rawValue: defaults.string(forKey: "rush.timeOfDayV2") ?? "")
+            ?? TimeOfDay(rawValue: defaults.string(forKey: "rush.timeOfDay") ?? "")
+            ?? .daylight
         self.autoGas = defaults.bool(forKey: "rush.autoGas")
         self.manualShifting = defaults.bool(forKey: "rush.manualShifting")
         self.soundVolume = defaults.object(forKey: "rush.soundVolume") != nil ? defaults.float(forKey: "rush.soundVolume") : 0.88

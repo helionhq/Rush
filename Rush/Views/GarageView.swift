@@ -9,6 +9,7 @@ struct GarageView: View {
     @ObservedObject var settings: GameSettings
     let onStartDrive: () -> Void
     @State private var showSettings = false
+    @State private var isRevving = false
     @StateObject private var audioHolder = GarageAudioHolder()
 
     private var selectedCar: CarSpec { settings.selectedCar }
@@ -24,13 +25,13 @@ struct GarageView: View {
             )
             .ignoresSafeArea()
 
-            // Subtle dark vignette framing the 3D car for crisp text legibility
+            // Balanced cinematic studio vignette for effortless text contrast
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.65),
+                    Color.black.opacity(0.56),
+                    Color.black.opacity(0.06),
                     Color.clear,
-                    Color.clear,
-                    Color.black.opacity(0.78)
+                    Color.black.opacity(0.68)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -39,140 +40,160 @@ struct GarageView: View {
             .allowsHitTesting(false)
 
             HStack(spacing: 16) {
-                // LEFT SIDE: Brand header + Car showcase info + Car & Paint pickers
+                // LEFT SIDE: Brand header, active vehicle info, Liquid Glass paint bar & 3-car selector
                 VStack(alignment: .leading, spacing: 10) {
                     // Header
                     HStack(spacing: 10) {
                         Text("RUSH")
-                            .font(.system(size: 30, weight: .black, design: .rounded))
+                            .font(.system(size: 28, weight: .black, design: .rounded))
                             .italic()
-                            .tracking(3)
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [.white, Color(red: 1.0, green: 0.42, blue: 0.24)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            .tracking(3.2)
+                            .foregroundStyle(.white)
 
-                        Text("ENDLESS HIGHWAY")
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(1.6)
-                            .foregroundColor(.white.opacity(0.65))
-                            .padding(.horizontal, 8)
+                        Text("HIGHWAY")
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(1.8)
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.10))
-                            .clipShape(Capsule())
+                            .glassEffect(.clear, in: .capsule)
 
                         Spacer()
                     }
 
-                    // Active car badge + headline
-                    VStack(alignment: .leading, spacing: 2) {
+                    // Active car badge + headline + Liquid Glass Rev button
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(selectedCar.categoryTag)
-                            .font(.system(size: 10, weight: .heavy))
-                            .tracking(1.8)
-                            .foregroundColor(Color(red: 1.0, green: 0.45, blue: 0.25))
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(2.0)
+                            .foregroundStyle(Color(red: 1.0, green: 0.46, blue: 0.24))
 
                         Text(selectedCar.displayName)
-                            .font(.system(size: 26, weight: .black, design: .rounded))
+                            .font(.system(size: 27, weight: .black, design: .rounded))
                             .italic()
-                            .foregroundColor(.white)
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
 
                         HStack(spacing: 10) {
                             Text(selectedCar.engineLabel)
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.72))
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.76))
 
                             Button {
                                 audioHolder.engine.playShowroomRev(for: selectedCar, volume: settings.soundVolume)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "speaker.wave.2.fill")
-                                        .font(.system(size: 10, weight: .bold))
-                                    Text("REV")
-                                        .font(.system(size: 10, weight: .black))
-                                        .tracking(1.0)
+                                isRevving = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                                    isRevving = false
                                 }
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color(red: 1.0, green: 0.36, blue: 0.16).opacity(0.85))
-                                .clipShape(Capsule())
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                    Text("REV")
+                                        .font(.system(size: 9.5, weight: .black))
+                                        .tracking(1.1)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
                             }
+                            .buttonStyle(.plain)
+                            .glassEffect(
+                                .regular.tint(Color(red: 0.96, green: 0.34, blue: 0.14)).interactive(),
+                                in: .capsule
+                            )
+                            .scaleEffect(isRevving ? 1.07 : 1.0)
+                            .animation(.spring(response: 0.22), value: isRevving)
                         }
                     }
 
                     Spacer()
 
-                    // Paint Swatches (all unlocked!)
-                    HStack(spacing: 8) {
-                        Text("PAINT")
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(1.4)
-                            .foregroundColor(.white.opacity(0.55))
+                    // Liquid Glass Paint Swatches Bar
+                    HStack(spacing: 9) {
+                        Text("FINISH")
+                            .font(.system(size: 9, weight: .heavy))
+                            .tracking(1.6)
+                            .foregroundStyle(.white.opacity(0.58))
 
                         ForEach(Array(selectedCar.paints.enumerated()), id: \.element.id) { idx, swatch in
                             let isSelected = (settings.selectedPaintIndices[selectedCar.id] ?? 0) == idx
                             Button {
                                 settings.setPaintIndex(idx, for: selectedCar.id)
                             } label: {
-                                Circle()
-                                    .fill(swatch.swiftUIColor)
-                                    .frame(width: 24, height: 24)
-                                    .overlay(
+                                ZStack {
+                                    Circle()
+                                        .fill(swatch.swiftUIColor)
+                                        .frame(width: 22, height: 22)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8)
+                                        )
+                                    if isSelected {
                                         Circle()
-                                            .strokeBorder(Color.white, lineWidth: isSelected ? 2.5 : 0.8)
-                                    )
-                                    .scaleEffect(isSelected ? 1.15 : 1.0)
-                                    .animation(.spring(response: 0.25), value: isSelected)
+                                            .strokeBorder(Color.white, lineWidth: 2.0)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                }
+                                .frame(width: 28, height: 28)
+                                .animation(.spring(response: 0.24), value: isSelected)
                             }
+                            .buttonStyle(.plain)
                             .accessibilityLabel(swatch.name)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
 
                         Text(selectedPaint.name)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(.white.opacity(0.75))
-                            .padding(.leading, 4)
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.leading, 2)
                     }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 6)
+                    .glassEffect(.clear, in: .capsule)
 
-                    // 3 Car Cards (All 3 unlocked immediately, zero grind!)
-                    HStack(spacing: 8) {
-                        ForEach(CarSpec.allCars) { car in
-                            let active = car.id == selectedCar.id
-                            Button {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                    settings.selectedCarID = car.id
+                    // 3 Liquid Glass Car Selector Cards
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 8) {
+                            ForEach(CarSpec.allCars) { car in
+                                let active = car.id == selectedCar.id
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                        settings.selectedCarID = car.id
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack {
+                                            Text(car.categoryTag)
+                                                .font(.system(size: 8.5, weight: .heavy))
+                                                .tracking(1.1)
+                                                .foregroundStyle(active ? Color(red: 1.0, green: 0.56, blue: 0.30) : .white.opacity(0.55))
+                                            Spacer()
+                                            if active {
+                                                Circle()
+                                                    .fill(Color(red: 1.0, green: 0.44, blue: 0.22))
+                                                    .frame(width: 5.5, height: 5.5)
+                                            }
+                                        }
+                                        Text(car.displayName)
+                                            .font(.system(size: 13, weight: .black, design: .rounded))
+                                            .italic()
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text("\(car.horsepower) HP  •  \(car.zeroToHundred)")
+                                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.72))
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
                                 }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(car.categoryTag)
-                                        .font(.system(size: 9, weight: .bold))
-                                        .tracking(1.0)
-                                        .foregroundColor(active ? Color(red: 1.0, green: 0.50, blue: 0.28) : .white.opacity(0.5))
-                                    Text(car.displayName)
-                                        .font(.system(size: 13, weight: .black, design: .rounded))
-                                        .italic()
-                                        .foregroundColor(.white)
-                                        .lineLimit(1)
-                                    Text("\(car.horsepower) HP • \(car.zeroToHundred)")
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                        .foregroundColor(.white.opacity(0.7))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(active ? Color.white.opacity(0.18) : Color.black.opacity(0.45))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(
-                                            active ? Color(red: 1.0, green: 0.40, blue: 0.22) : Color.white.opacity(0.14),
-                                            lineWidth: active ? 2 : 1
-                                        )
+                                .buttonStyle(.plain)
+                                .glassEffect(
+                                    active
+                                        ? .regular.tint(Color(red: 1.0, green: 0.40, blue: 0.18).opacity(0.28)).interactive()
+                                        : .clear.interactive(),
+                                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                                 )
                             }
                         }
@@ -180,165 +201,175 @@ struct GarageView: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                // RIGHT SIDE: Specs, Traffic Mode, 3/5 Lives, Time of Day, DRIVE button
-                VStack(spacing: 9) {
-                    // Top bar: Best Score + Settings button
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("BEST (\(settings.trafficMode.title))")
-                                .font(.system(size: 9, weight: .bold))
-                                .tracking(1.2)
-                                .foregroundColor(.white.opacity(0.55))
-                            Text("\(RunHUDState.bestScore(for: settings.trafficMode).formatted())")
-                                .font(.system(size: 17, weight: .black, design: .monospaced))
-                                .foregroundColor(.white)
-                        }
-                        Spacer()
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 36, height: 36)
-                                .background(Color.white.opacity(0.14))
-                                .clipShape(Circle())
-                        }
-                    }
-
-                    // Compact Car Specs Card
-                    VStack(spacing: 6) {
+                // RIGHT SIDE: iOS 26 Liquid Glass Telemetry, Session Options & Hero DRIVE Button
+                GlassEffectContainer(spacing: 10) {
+                    VStack(spacing: 9) {
+                        // Top bar: Best Score + Settings
                         HStack {
-                            specPill(label: "0-100", value: selectedCar.zeroToHundred)
-                            specPill(label: "TOP", value: "\(Int(selectedCar.topSpeedKmh))")
-                            specPill(label: "POWER", value: "\(selectedCar.horsepower) HP")
-                        }
-                        statRow(label: "ACCEL", value: selectedCar.accelRating)
-                        statRow(label: "SPEED", value: selectedCar.topSpeedRating)
-                        statRow(label: "AGILITY", value: selectedCar.agilityRating)
-                    }
-                    .padding(10)
-                    .background(Color.black.opacity(0.52))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                    )
-
-                    // Traffic Density Picker (LIGHT / RUSH / HEAVY)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("TRAFFIC")
-                                .font(.system(size: 9, weight: .bold))
-                                .tracking(1.3)
-                                .foregroundColor(.white.opacity(0.6))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("BEST • \(settings.trafficMode.title)")
+                                    .font(.system(size: 8.5, weight: .heavy))
+                                    .tracking(1.3)
+                                    .foregroundStyle(.white.opacity(0.58))
+                                Text("\(RunHUDState.bestScore(for: settings.trafficMode).formatted())")
+                                    .font(.system(size: 17, weight: .black, design: .monospaced))
+                                    .contentTransition(.numericText())
+                                    .foregroundStyle(.white)
+                            }
                             Spacer()
-                            Text(settings.trafficMode.subtitle)
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundColor(Color(red: 1.0, green: 0.62, blue: 0.34))
-                                .lineLimit(1)
+                            Button {
+                                showSettings = true
+                            } label: {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 36, height: 36)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.clear.interactive(), in: .circle)
                         }
+
+                        // Compact Liquid Glass Performance Card
+                        VStack(spacing: 6) {
+                            HStack {
+                                specPill(label: "0–100", value: selectedCar.zeroToHundred)
+                                Divider().frame(height: 18).overlay(Color.white.opacity(0.16))
+                                specPill(label: "TOP KM/H", value: "\(Int(selectedCar.topSpeedKmh))")
+                                Divider().frame(height: 18).overlay(Color.white.opacity(0.16))
+                                specPill(label: "POWER", value: "\(selectedCar.horsepower)")
+                            }
+                            statRow(label: "ACCEL", value: selectedCar.accelRating)
+                            statRow(label: "SPEED", value: selectedCar.topSpeedRating)
+                            statRow(label: "AGILITY", value: selectedCar.agilityRating)
+                        }
+                        .padding(11)
+                        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                        // Traffic Density Picker
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text("TRAFFIC")
+                                    .font(.system(size: 8.5, weight: .heavy))
+                                    .tracking(1.4)
+                                    .foregroundStyle(.white.opacity(0.62))
+                                Spacer()
+                                Text(settings.trafficMode.subtitle)
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.76))
+                                    .lineLimit(1)
+                            }
+                            HStack(spacing: 5) {
+                                ForEach(TrafficMode.allCases) { mode in
+                                    let active = settings.trafficMode == mode
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            settings.trafficMode = mode
+                                        }
+                                    } label: {
+                                        Text(mode.title)
+                                            .font(.system(size: 10.5, weight: .black))
+                                            .tracking(0.8)
+                                            .foregroundStyle(active ? .black : .white.opacity(0.82))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 6)
+                                            .background(active ? Color.white : Color.white.opacity(0.10), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                        // Lives + Time of Day + Camera POV quick-toggle row
                         HStack(spacing: 6) {
-                            ForEach(TrafficMode.allCases) { mode in
-                                let active = settings.trafficMode == mode
-                                Button {
-                                    settings.trafficMode = mode
-                                } label: {
-                                    Text(mode.title)
-                                        .font(.system(size: 11, weight: .black))
-                                        .tracking(0.8)
-                                        .foregroundColor(active ? .black : .white.opacity(0.8))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
-                                        .background(active ? Color.white : Color.white.opacity(0.10))
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            // Lives (3 or 5)
+                            HStack(spacing: 3) {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.24, blue: 0.30))
+                                ForEach([3, 5], id: \.self) { count in
+                                    let active = settings.maxLives == count
+                                    Button {
+                                        settings.maxLives = count
+                                    } label: {
+                                        Text("\(count)")
+                                            .font(.system(size: 11, weight: .black, design: .monospaced))
+                                            .foregroundStyle(active ? .white : .white.opacity(0.55))
+                                            .frame(width: 24, height: 24)
+                                            .background(active ? Color(red: 0.92, green: 0.20, blue: 0.28) : Color.white.opacity(0.08), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                        }
-                    }
-                    .padding(9)
-                    .background(Color.black.opacity(0.52))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .padding(.horizontal, 8)
+                            .frame(height: 34)
+                            .glassEffect(.clear, in: .capsule)
 
-                    // Lives (3 or 5) + Time of Day inline row
-                    HStack(spacing: 8) {
-                        // Lives picker (3 or 5)
-                        HStack(spacing: 4) {
-                            Image(systemName: "heart.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(Color(red: 1.0, green: 0.25, blue: 0.35))
-                            ForEach([3, 5], id: \.self) { count in
-                                let active = settings.maxLives == count
-                                Button {
-                                    settings.maxLives = count
-                                } label: {
-                                    Text("\(count)")
-                                        .font(.system(size: 12, weight: .black, design: .monospaced))
-                                        .foregroundColor(active ? .white : .white.opacity(0.5))
-                                        .frame(width: 28, height: 24)
-                                        .background(active ? Color(red: 0.95, green: 0.22, blue: 0.32) : Color.white.opacity(0.08))
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            // Time of Day (DAY / DUSK / NIGHT)
+                            HStack(spacing: 2) {
+                                ForEach(TimeOfDay.allCases) { tod in
+                                    let active = settings.timeOfDay == tod
+                                    Button {
+                                        settings.timeOfDay = tod
+                                    } label: {
+                                        Text(tod.title)
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(active ? .black : .white.opacity(0.78))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 6)
+                                            .background(active ? Color.white : Color.clear, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.52))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(3)
+                            .frame(height: 34)
+                            .glassEffect(.clear, in: .capsule)
 
-                        // Time of day picker
-                        HStack(spacing: 3) {
-                            ForEach(TimeOfDay.allCases) { tod in
-                                let active = settings.timeOfDay == tod
-                                Button {
-                                    settings.timeOfDay = tod
-                                } label: {
-                                    Text(tod.title)
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundColor(active ? .black : .white.opacity(0.75))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 5)
-                                        .background(active ? Color.white : Color.clear)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            // Camera POV quick button
+                            Button {
+                                settings.cameraPreset = settings.cameraPreset.next
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: settings.cameraPreset.symbolName)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text(settings.cameraPreset.shortLabel)
+                                        .font(.system(size: 9.5, weight: .black))
                                 }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .frame(height: 34)
                             }
+                            .buttonStyle(.plain)
+                            .glassEffect(.clear.interactive(), in: .capsule)
                         }
-                        .padding(3)
-                        .background(Color.black.opacity(0.52))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
 
-                    // Giant DRIVE Launch Button
-                    Button {
-                        audioHolder.engine.stop()
-                        onStartDrive()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("DRIVE")
-                                .font(.system(size: 20, weight: .black, design: .rounded))
-                                .italic()
-                                .tracking(2.5)
-                            Image(systemName: "chevron.right.2")
-                                .font(.system(size: 16, weight: .black))
+                        // Flagship iOS 26 Tinted Liquid Glass DRIVE CTA
+                        Button {
+                            audioHolder.engine.stop()
+                            onStartDrive()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("DRIVE")
+                                    .font(.system(size: 19, weight: .black, design: .rounded))
+                                    .italic()
+                                    .tracking(2.6)
+                                Image(systemName: "chevron.right.2")
+                                    .font(.system(size: 15, weight: .black))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
                         }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 1.0, green: 0.38, blue: 0.14),
-                                    Color(red: 0.94, green: 0.14, blue: 0.32)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            .regular.tint(Color(red: 0.96, green: 0.28, blue: 0.14)).interactive(),
+                            in: .capsule
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .shadow(color: Color(red: 1.0, green: 0.25, blue: 0.22).opacity(0.5), radius: 14, y: 4)
                     }
+                    .frame(width: 292)
                 }
-                .frame(width: 280)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
@@ -354,12 +385,13 @@ struct GarageView: View {
     private func specPill(label: String, value: String) -> some View {
         VStack(spacing: 1) {
             Text(label)
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: 7.5, weight: .bold))
                 .tracking(1.0)
-                .foregroundColor(.white.opacity(0.5))
+                .foregroundStyle(.white.opacity(0.55))
             Text(value)
                 .font(.system(size: 12, weight: .black, design: .monospaced))
-                .foregroundColor(.white)
+                .contentTransition(.numericText())
+                .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity)
     }
@@ -367,30 +399,31 @@ struct GarageView: View {
     private func statRow(label: String, value: Double) -> some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 8.5, weight: .bold))
                 .tracking(1.0)
-                .foregroundColor(.white.opacity(0.6))
-                .frame(width: 46, alignment: .leading)
+                .foregroundStyle(.white.opacity(0.62))
+                .frame(width: 44, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(Color.white.opacity(0.14))
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [Color(red: 1.0, green: 0.48, blue: 0.18), Color(red: 1.0, green: 0.22, blue: 0.36)],
+                                colors: [Color(red: 0.98, green: 0.46, blue: 0.18), Color(red: 0.94, green: 0.20, blue: 0.30)],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
                         )
                         .frame(width: geo.size.width * CGFloat(value))
+                        .animation(.easeOut(duration: 0.28), value: value)
                 }
             }
-            .frame(height: 5)
+            .frame(height: 4.5)
         }
     }
 }
 
-/// Interactive 3D Showroom using SceneKit (auto-spins smoothly + touch-orbitable!)
+/// Interactive 3D Automotive Showroom (clean realistic studio lighting, touch-orbitable!)
 private struct GarageShowroom3DView: UIViewRepresentable {
     let car: CarSpec
     let paint: PaintSwatch
@@ -430,31 +463,28 @@ private struct GarageShowroom3DView: UIViewRepresentable {
         private var currentCarID: String = ""
         private var currentRig: LoadedVehicleRig?
         private var currentTimeOfDay: TimeOfDay?
-        private var userYawOffset: Float = 0.0
 
         func setupShowroom(scene: SCNScene) {
             self.scene = scene
 
-            // Camera offset slightly right so car sits heroically in left-center of widescreen!
             let camNode = SCNNode()
             let cam = SCNCamera()
             cam.fieldOfView = 40
             cam.zNear = 0.1
             cam.zFar = 120
             cam.wantsHDR = true
-            cam.bloomIntensity = 0.42
-            cam.bloomThreshold = 1.05
+            cam.bloomIntensity = 0.20
+            cam.bloomThreshold = 1.20
             cam.wantsExposureAdaptation = false
             camNode.camera = cam
-            camNode.position = SCNVector3(3.15, 1.55, 5.15)
-            camNode.look(at: SCNVector3(0.75, 0.58, 0.0))
+            camNode.position = SCNVector3(3.15, 1.50, 5.20)
+            camNode.look(at: SCNVector3(0.75, 0.56, 0.0))
             scene.rootNode.addChildNode(camNode)
 
-            // Studio Key Light
             let key = SCNLight()
             key.type = .directional
-            key.color = UIColor(red: 1.0, green: 0.94, blue: 0.86, alpha: 1.0)
-            key.intensity = 1550
+            key.color = UIColor(red: 1.0, green: 0.96, blue: 0.90, alpha: 1.0)
+            key.intensity = 1650
             key.castsShadow = true
             key.shadowRadius = 4.0
             key.shadowSampleCount = 8
@@ -464,52 +494,48 @@ private struct GarageShowroom3DView: UIViewRepresentable {
             keyNode.look(at: SCNVector3Zero)
             scene.rootNode.addChildNode(keyNode)
 
-            // Rim Accent Light (warm sunset orange/crimson edge highlight!)
             let rim = SCNLight()
             rim.type = .directional
-            rim.color = UIColor(red: 1.0, green: 0.45, blue: 0.25, alpha: 1.0)
-            rim.intensity = 850
+            rim.color = UIColor(red: 1.0, green: 0.84, blue: 0.68, alpha: 1.0)
+            rim.intensity = 720
             let rimNode = SCNNode()
             rimNode.light = rim
-            rimNode.position = SCNVector3(-6, 4, -5)
+            rimNode.position = SCNVector3(-6, 4.5, -5)
             rimNode.look(at: SCNVector3Zero)
             scene.rootNode.addChildNode(rimNode)
 
-            // Cool Fill Light
             let fill = SCNLight()
             fill.type = .ambient
-            fill.color = UIColor(red: 0.36, green: 0.42, blue: 0.56, alpha: 1.0)
-            fill.intensity = 420
+            fill.color = UIColor(red: 0.44, green: 0.48, blue: 0.56, alpha: 1.0)
+            fill.intensity = 440
             let fillNode = SCNNode()
             fillNode.light = fill
             scene.rootNode.addChildNode(fillNode)
 
-            // Glossy Dark Studio Showroom Floor
             let floor = SCNFloor()
-            floor.reflectivity = 0.24
-            floor.reflectionFalloffEnd = 4.5
+            floor.reflectivity = 0.22
+            floor.reflectionFalloffEnd = 4.2
             let floorMat = SCNMaterial()
             floorMat.lightingModel = .physicallyBased
-            floorMat.diffuse.contents = UIColor(red: 0.06, green: 0.065, blue: 0.085, alpha: 1.0)
-            floorMat.roughness.contents = 0.24
-            floorMat.metalness.contents = 0.20
+            floorMat.diffuse.contents = UIColor(red: 0.09, green: 0.095, blue: 0.105, alpha: 1.0)
+            floorMat.roughness.contents = 0.28
+            floorMat.metalness.contents = 0.14
             floor.materials = [floorMat]
             scene.rootNode.addChildNode(SCNNode(geometry: floor))
 
-            // Subtle glowing showroom ring under car
-            let ring = SCNTorus(ringRadius: 3.1, pipeRadius: 0.025)
+            let ring = SCNTorus(ringRadius: 3.15, pipeRadius: 0.018)
             let ringMat = SCNMaterial()
-            ringMat.lightingModel = .constant
-            ringMat.diffuse.contents = UIColor(red: 1.0, green: 0.36, blue: 0.18, alpha: 0.75)
-            ringMat.emission.contents = UIColor(red: 1.0, green: 0.32, blue: 0.16, alpha: 1.0)
+            ringMat.lightingModel = .physicallyBased
+            ringMat.diffuse.contents = UIColor(red: 0.46, green: 0.48, blue: 0.52, alpha: 1.0)
+            ringMat.metalness.contents = 0.82
+            ringMat.roughness.contents = 0.28
             ring.materials = [ringMat]
             let ringNode = SCNNode(geometry: ring)
-            ringNode.position = SCNVector3(0, 0.015, 0)
+            ringNode.position = SCNVector3(0, 0.012, 0)
             scene.rootNode.addChildNode(ringNode)
 
-            // Turntable
-            turntableNode.eulerAngles.y = -0.58 // Start showing sexy rear/front 3/4!
-            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 22.0))
+            turntableNode.eulerAngles.y = -0.58
+            let spin = SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 24.0))
             turntableNode.runAction(spin, forKey: "spin")
             scene.rootNode.addChildNode(turntableNode)
         }
@@ -529,8 +555,14 @@ private struct GarageShowroom3DView: UIViewRepresentable {
                 currentCarID = car.id
                 currentRig?.rootNode.removeFromParentNode()
                 let rimTint: UIColor? = (car.id == "m5") ? UIColor(red: 0.76, green: 0.64, blue: 0.42, alpha: 1.0) : nil
-                let rig = ModelLoader.shared.instantiateVehicle(modelName: car.modelName, isPlayer: true, rimTint: rimTint)
+                let rig = ModelLoader.shared.instantiateVehicle(
+                    modelName: car.modelName,
+                    isPlayer: true,
+                    rimTint: rimTint,
+                    includeCockpit: false
+                )
                 rig.applyPaint(paint)
+                rig.setCockpitMode(false)
                 rig.setBrakeLights(active: false)
                 turntableNode.addChildNode(rig.rootNode)
                 currentRig = rig
