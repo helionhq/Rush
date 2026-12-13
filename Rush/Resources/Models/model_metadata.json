@@ -1,0 +1,366 @@
+{
+  "car_m5": {
+    "dimensions": {
+      "length": 5.023949138136254,
+      "width": 2.289160740267818,
+      "height": 1.4099230577949469
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.86,
+          0.355,
+          -1.48
+        ],
+        "radius": 0.355
+      },
+      "wheel_fr": {
+        "center": [
+          0.86,
+          0.355,
+          -1.48
+        ],
+        "radius": 0.355
+      },
+      "wheel_rl": {
+        "center": [
+          -0.875,
+          0.355,
+          1.48
+        ],
+        "radius": 0.355
+      },
+      "wheel_rr": {
+        "center": [
+          0.875,
+          0.355,
+          1.48
+        ],
+        "radius": 0.355
+      }
+    },
+    "exhaust_tips": [
+      [
+        -0.6,
+        0.345,
+        2.498
+      ],
+      [
+        -0.46,
+        0.345,
+        2.498
+      ],
+      [
+        0.46,
+        0.345,
+        2.498
+      ],
+      [
+        0.6,
+        0.345,
+        2.498
+      ]
+    ],
+    "triangle_count": 50386
+  },
+  "car_hypercar": {
+    "dimensions": {
+      "length": 4.734999999999999,
+      "width": 2.224661144018302,
+      "height": 1.2296268754735205
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.9,
+          0.345,
+          -1.36
+        ],
+        "radius": 0.345
+      },
+      "wheel_fr": {
+        "center": [
+          0.9,
+          0.345,
+          -1.36
+        ],
+        "radius": 0.345
+      },
+      "wheel_rl": {
+        "center": [
+          -0.92,
+          0.365,
+          1.4
+        ],
+        "radius": 0.365
+      },
+      "wheel_rr": {
+        "center": [
+          0.92,
+          0.365,
+          1.4
+        ],
+        "radius": 0.365
+      }
+    },
+    "exhaust_tips": [
+      [
+        -0.215,
+        0.585,
+        2.375
+      ],
+      [
+        -0.075,
+        0.585,
+        2.375
+      ],
+      [
+        0.075,
+        0.585,
+        2.375
+      ],
+      [
+        0.215,
+        0.585,
+        2.375
+      ]
+    ],
+    "triangle_count": 34612
+  },
+  "car_suv": {
+    "dimensions": {
+      "length": 5.172,
+      "width": 2.458741149040257,
+      "height": 1.6479828295602614
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.905,
+          0.405,
+          -1.5
+        ],
+        "radius": 0.405
+      },
+      "wheel_fr": {
+        "center": [
+          0.905,
+          0.405,
+          -1.5
+        ],
+        "radius": 0.405
+      },
+      "wheel_rl": {
+        "center": [
+          -0.915,
+          0.405,
+          1.5
+        ],
+        "radius": 0.405
+      },
+      "wheel_rr": {
+        "center": [
+          0.915,
+          0.405,
+          1.5
+        ],
+        "radius": 0.405
+      }
+    },
+    "exhaust_tips": [
+      [
+        -0.64,
+        0.455,
+        2.576
+      ],
+      [
+        -0.49,
+        0.455,
+        2.576
+      ],
+      [
+        0.49,
+        0.455,
+        2.576
+      ],
+      [
+        0.64,
+        0.455,
+        2.576
+      ]
+    ],
+    "triangle_count": 53532
+  },
+  "traffic_sedan": {
+    "dimensions": {
+      "length": 4.669,
+      "width": 2.23,
+      "height": 1.44
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.7725,
+          0.33,
+          -1.35
+        ],
+        "radius": 0.33
+      },
+      "wheel_fr": {
+        "center": [
+          0.7725,
+          0.33,
+          -1.35
+        ],
+        "radius": 0.33
+      },
+      "wheel_rl": {
+        "center": [
+          -0.7725,
+          0.33,
+          1.39
+        ],
+        "radius": 0.33
+      },
+      "wheel_rr": {
+        "center": [
+          0.7725,
+          0.33,
+          1.39
+        ],
+        "radius": 0.33
+      }
+    },
+    "exhaust_tips": [],
+    "triangle_count": 7548
+  },
+  "traffic_coupe": {
+    "dimensions": {
+      "length": 4.57,
+      "width": 2.221206220776519,
+      "height": 1.3
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.7675,
+          0.34,
+          -1.27
+        ],
+        "radius": 0.34
+      },
+      "wheel_fr": {
+        "center": [
+          0.7675,
+          0.34,
+          -1.27
+        ],
+        "radius": 0.34
+      },
+      "wheel_rl": {
+        "center": [
+          -0.7825,
+          0.34,
+          1.39
+        ],
+        "radius": 0.34
+      },
+      "wheel_rr": {
+        "center": [
+          0.7825,
+          0.34,
+          1.39
+        ],
+        "radius": 0.34
+      }
+    },
+    "exhaust_tips": [],
+    "triangle_count": 7588
+  },
+  "traffic_suv": {
+    "dimensions": {
+      "length": 4.84,
+      "width": 2.33,
+      "height": 1.7175
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.8175,
+          0.38,
+          -1.42
+        ],
+        "radius": 0.38
+      },
+      "wheel_fr": {
+        "center": [
+          0.8175,
+          0.38,
+          -1.42
+        ],
+        "radius": 0.38
+      },
+      "wheel_rl": {
+        "center": [
+          -0.8175,
+          0.38,
+          1.42
+        ],
+        "radius": 0.38
+      },
+      "wheel_rr": {
+        "center": [
+          0.8175,
+          0.38,
+          1.42
+        ],
+        "radius": 0.38
+      }
+    },
+    "exhaust_tips": [],
+    "triangle_count": 7892
+  },
+  "traffic_truck": {
+    "dimensions": {
+      "length": 6.427,
+      "width": 2.75,
+      "height": 2.75
+    },
+    "wheels": {
+      "wheel_fl": {
+        "center": [
+          -0.91,
+          0.44,
+          -2.15
+        ],
+        "radius": 0.44
+      },
+      "wheel_fr": {
+        "center": [
+          0.91,
+          0.44,
+          -2.15
+        ],
+        "radius": 0.44
+      },
+      "wheel_rl": {
+        "center": [
+          -0.91,
+          0.44,
+          1.75
+        ],
+        "radius": 0.44
+      },
+      "wheel_rr": {
+        "center": [
+          0.91,
+          0.44,
+          1.75
+        ],
+        "radius": 0.44
+      }
+    },
+    "exhaust_tips": [],
+    "triangle_count": 7872
+  }
+}
