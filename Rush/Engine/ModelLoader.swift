@@ -28,11 +28,14 @@ final class LoadedVehicleRig {
     let exhaustFlameNodes: [SCNNode]
     let leftBlinkerNode: SCNNode?
     let rightBlinkerNode: SCNNode?
+    let cockpitRig: CockpitRig?
+    let cockpitHiddenExteriorNodes: [SCNNode]
     let meta: VehicleModelMeta?
 
     private var lastBrakeActive: Bool?
     private var lastBlinkerDir: Int = 0
     private var lastBlinkerOn: Bool = false
+    private var lastCockpitActive: Bool = false
 
     private static let brakeOnColor = UIColor(red: 1.0, green: 0.06, blue: 0.04, alpha: 1.0)
     private static let brakeOffColor = UIColor(red: 0.26, green: 0.01, blue: 0.01, alpha: 1.0)
@@ -49,6 +52,8 @@ final class LoadedVehicleRig {
         exhaustFlameNodes: [SCNNode],
         leftBlinkerNode: SCNNode?,
         rightBlinkerNode: SCNNode?,
+        cockpitRig: CockpitRig?,
+        cockpitHiddenExteriorNodes: [SCNNode],
         meta: VehicleModelMeta?
     ) {
         self.modelName = modelName
@@ -62,7 +67,18 @@ final class LoadedVehicleRig {
         self.exhaustFlameNodes = exhaustFlameNodes
         self.leftBlinkerNode = leftBlinkerNode
         self.rightBlinkerNode = rightBlinkerNode
+        self.cockpitRig = cockpitRig
+        self.cockpitHiddenExteriorNodes = cockpitHiddenExteriorNodes
         self.meta = meta
+    }
+
+    func setCockpitMode(_ enabled: Bool) {
+        guard lastCockpitActive != enabled else { return }
+        lastCockpitActive = enabled
+        cockpitRig?.rootNode.isHidden = !enabled
+        for node in cockpitHiddenExteriorNodes {
+            node.isHidden = enabled
+        }
     }
 
     func applyPaint(_ swatch: PaintSwatch) {
@@ -118,12 +134,15 @@ final class LoadedVehicleRig {
     }
 
     func setBlinker(direction: Int, phase: Float) {
+        // direction: -1 = left, +1 = right, 2 = both hazards, 0 = off
         let blinkOn = (direction != 0) && (sin(phase * Float.pi) > 0.0)
         guard direction != lastBlinkerDir || blinkOn != lastBlinkerOn else { return }
         lastBlinkerDir = direction
         lastBlinkerOn = blinkOn
-        leftBlinkerNode?.isHidden = !(direction < 0 && blinkOn)
-        rightBlinkerNode?.isHidden = !(direction > 0 && blinkOn)
+        let leftOn = (direction < 0 || direction == 2) && blinkOn
+        let rightOn = (direction > 0) && blinkOn
+        leftBlinkerNode?.isHidden = !leftOn
+        rightBlinkerNode?.isHidden = !rightOn
     }
 }
 
@@ -191,6 +210,7 @@ final class ModelLoader {
         var frontRightSteer: SCNNode?
         var brakeMats: [SCNMaterial] = []
         var paintMats: [SCNMaterial] = []
+        var cockpitHiddenNodes: [SCNNode] = []
 
         let wheelNames = ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
         var foundWheelBuckets: [String: [SCNNode]] = [:]
@@ -198,6 +218,9 @@ final class ModelLoader {
 
         clonedContent.enumerateHierarchy { node, _ in
             if let name = node.name?.lowercased() {
+                if isPlayer && (name == "glass" || name.hasPrefix("glass_") || name == "interior" || name.hasPrefix("interior_")) {
+                    cockpitHiddenNodes.append(node)
+                }
                 for wName in wheelNames {
                     let calName = "caliper_\(wName)"
                     if name == calName || name.hasPrefix(calName + "_") {
@@ -328,6 +351,22 @@ final class ModelLoader {
         shadowNode.castsShadow = false
         rootNode.addChildNode(shadowNode)
 
+        // Build bespoke 3D Driver Cockpit inside player vehicles
+        var cockpit: CockpitRig?
+        if isPlayer {
+            let carID: String
+            if modelName.contains("hypercar") {
+                carID = "hypercar"
+            } else if modelName.contains("suv") {
+                carID = "suv"
+            } else {
+                carID = "m5"
+            }
+            let rig = CockpitRig(carID: carID)
+            bodyTiltNode.addChildNode(rig.rootNode)
+            cockpit = rig
+        }
+
         return LoadedVehicleRig(
             modelName: modelName,
             rootNode: rootNode,
@@ -340,6 +379,8 @@ final class ModelLoader {
             exhaustFlameNodes: flameNodes,
             leftBlinkerNode: leftBlinker,
             rightBlinkerNode: rightBlinker,
+            cockpitRig: cockpit,
+            cockpitHiddenExteriorNodes: cockpitHiddenNodes,
             meta: meta
         )
     }

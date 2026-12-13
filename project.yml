@@ -2,8 +2,8 @@ name: Rush
 options:
   bundleIdPrefix: com.rushgame
   deploymentTarget:
-    iOS: "16.0"
-  xcodeVersion: "16.0"
+    iOS: "26.0"
+  xcodeVersion: "26.0"
 
 settings:
   base:
@@ -18,7 +18,7 @@ targets:
   Rush:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "26.0"
     sources:
       - path: Rush/App
         excludes:

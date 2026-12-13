@@ -78,9 +78,11 @@ struct UnifiedSteerButtonsPad: View {
 
     var body: some View {
         ZStack {
-            HStack(spacing: 12) {
-                padVisual(systemName: "chevron.left", pressed: steerDir < -0.5)
-                padVisual(systemName: "chevron.right", pressed: steerDir > 0.5)
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 12) {
+                    padVisual(systemName: "chevron.left", pressed: steerDir < -0.5)
+                    padVisual(systemName: "chevron.right", pressed: steerDir > 0.5)
+                }
             }
 
             UnifiedSteerOverlay { dir in
@@ -93,16 +95,13 @@ struct UnifiedSteerButtonsPad: View {
     }
 
     private func padVisual(systemName: String, pressed: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(pressed ? Color.white.opacity(0.32) : Color.black.opacity(0.34))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(pressed ? Color.white.opacity(0.88) : Color.white.opacity(0.22), lineWidth: pressed ? 2.2 : 1.2)
-            )
-            .overlay(
-                Image(systemName: systemName)
-                    .font(.system(size: 28, weight: .black))
-                    .foregroundColor(.white.opacity(pressed ? 1.0 : 0.78))
+        Image(systemName: systemName)
+            .font(.system(size: 24, weight: .bold))
+            .foregroundStyle(.white.opacity(pressed ? 1.0 : 0.86))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .glassEffect(
+                pressed ? .regular.tint(.white.opacity(0.28)).interactive() : .clear.interactive(),
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
             )
             .scaleEffect(pressed ? 0.95 : 1.0)
     }
@@ -189,44 +188,37 @@ struct MultiTouchDragSteerPad: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(Color.black.opacity(isDragging ? 0.45 : 0.28))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(Color.white.opacity(isDragging ? 0.48 : 0.20), lineWidth: 1.5)
-                    )
+                Color.clear
+                    .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                 Capsule()
-                    .fill(Color.white.opacity(0.18))
-                    .frame(height: 6)
-                    .padding(.horizontal, 26)
+                    .fill(Color.white.opacity(0.20))
+                    .frame(height: 5)
+                    .padding(.horizontal, 24)
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.35))
-                    .frame(width: 2, height: 18)
+                    .fill(Color.white.opacity(0.38))
+                    .frame(width: 1.5, height: 16)
 
                 HStack {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white.opacity(normalizedX < -0.08 ? 0.95 : 0.35))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white.opacity(normalizedX < -0.08 ? 0.95 : 0.42))
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white.opacity(normalizedX > 0.08 ? 0.95 : 0.35))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white.opacity(normalizedX > 0.08 ? 0.95 : 0.42))
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
 
                 Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 1.0, green: 0.42, blue: 0.22), Color(red: 0.95, green: 0.18, blue: 0.35)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                    .fill(.clear)
+                    .frame(width: 42, height: 42)
+                    .glassEffect(
+                        .regular.tint(Color(red: 0.96, green: 0.34, blue: 0.16)).interactive(),
+                        in: .circle
                     )
-                    .frame(width: 48, height: 48)
-                    .shadow(color: Color(red: 1.0, green: 0.3, blue: 0.2).opacity(0.55), radius: 10)
-                    .offset(x: CGFloat(normalizedX) * (geo.size.width * 0.36))
+                    .offset(x: CGFloat(normalizedX) * (geo.size.width * 0.35))
 
                 DragSteerOverlay { val, active in
                     normalizedX = val
