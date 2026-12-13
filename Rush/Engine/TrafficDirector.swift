@@ -287,8 +287,9 @@ final class TrafficDirector {
                     }
                 }
 
-                // Jersey barrier wall ricochet + sparks!
-                let wallLim = HighwayLayout.barrierInnerFaceX - cars[i].type.halfWidth - 0.06
+                // Jersey barrier wall ricochet + sparks! Use rotated half-width so sideways wrecks never clip through the wall.
+                let effHalfW = rotatedHalfWidth(for: cars[i])
+                let wallLim = max(0.5, HighwayLayout.barrierInnerFaceX - effHalfW - 0.06)
                 if cars[i].posX > wallLim {
                     cars[i].posX = wallLim
                     if cars[i].hitLatVel > 1.8 {
@@ -311,17 +312,26 @@ final class TrafficDirector {
                     }
                 }
 
-                // Secondary traffic-to-traffic bump if spinning wreck slides into an adjacent car!
+                // Secondary traffic-to-traffic bump using rotated 2D OBB footprint so sideways wrecks trigger accurate contacts!
+                let effHalfL = rotatedHalfLength(for: cars[i])
                 for j in cars.indices where j != i && !cars[j].isWrecked {
+                    let otherHalfW = rotatedHalfWidth(for: cars[j])
+                    let otherHalfL = rotatedHalfLength(for: cars[j])
                     let dz = abs(cars[i].posZ - cars[j].posZ)
                     let dx = cars[j].posX - cars[i].posX
-                    let minL = cars[i].type.halfLength + cars[j].type.halfLength - 0.3
-                    let minW = cars[i].type.halfWidth + cars[j].type.halfWidth - 0.15
-                    if dz < minL && abs(dx) < minW {
+                    // Fast rotated AABB broadphase followed by exact 2D OBB SAT check
+                    if dz < (effHalfL + otherHalfL - 0.20)
+                        && abs(dx) < (effHalfW + otherHalfW - 0.12)
+                        && obbOverlaps(
+                            ax: cars[i].posX, az: cars[i].posZ, ahw: cars[i].type.halfWidth - 0.06, ahl: cars[i].type.halfLength - 0.10, aYaw: cars[i].visualYawRad,
+                            bx: cars[j].posX, bz: cars[j].posZ, bhw: cars[j].type.halfWidth - 0.06, bhl: cars[j].type.halfLength - 0.10, bYaw: cars[j].visualYawRad
+                        )
+                    {
                         let pushDir: Float = (dx >= 0) ? 1.0 : -1.0
                         cars[j].isWrecked = true
-                        cars[j].collidedWithPlayer = true
+                        // Do NOT set collidedWithPlayer here: player has not struck cars[j], so it stays collidable after invulnerability ends!
                         cars[j].passedPlayer = true
+                        cars[j].hitYawAngle = cars[j].visualYawRad
                         cars[j].hitLatVel = pushDir * max(5.5, abs(cars[i].hitLatVel) * 0.72)
                         cars[j].hitYawVel = pushDir * Float.random(in: 2.2...4.2)
                         cars[j].hitRollVel = -pushDir * 2.4
@@ -368,8 +378,10 @@ final class TrafficDirector {
         for i in cars.indices {
             let car = cars[i]
             let relSpeed = playerSpeedMPS - car.speedMPS
+            let carHalfW = rotatedHalfWidth(for: car)
+            let carHalfL = rotatedHalfLength(for: car)
             let latCenterDist = abs(playerX - car.posX)
-            let latGap = latCenterDist - (playerHalfW + car.type.halfWidth)
+            let latGap = latCenterDist - (playerHalfW + carHalfW)
 
             // Anticipatory Doppler whoosh trigger ~0.12s BEFORE arriving alongside so peak hits right at mirror!
             if !cars[i].dopplerTriggered && relSpeed > 18.0 && latGap < 3.8 && latGap > -0.1 {
@@ -382,7 +394,7 @@ final class TrafficDirector {
                 }
             }
 
-            let zOverlap = abs(car.posZ) < (playerHalfL + car.type.halfLength - 0.16)
+            let zOverlap = abs(car.posZ) < (playerHalfL + carHalfL - 0.16)
 
             if zOverlap {
                 // Classify rear approaches on overlap entry and preserve exemption until full separation!
@@ -396,8 +408,24 @@ final class TrafficDirector {
                     cars[i].passSide = (car.posX < playerX) ? -1 : 1
                 }
 
-                // Always mark body-overlapping passes as unscorable even while invulnerable!
+                // Exact rotated OBB overlap check when a traffic car is visibly turned/spinning;
+                // preserves crisp standard lateral threshold for straight-ahead traffic.
+                let isCollidingBody: Bool
                 if latGap < -0.06 {
+                    if abs(car.visualYawRad) > 0.08 {
+                        isCollidingBody = obbOverlaps(
+                            ax: playerX, az: 0.0, ahw: playerHalfW - 0.03, ahl: playerHalfL - 0.08, aYaw: 0.0,
+                            bx: car.posX, bz: car.posZ, bhw: car.type.halfWidth - 0.03, bhl: car.type.halfLength - 0.08, bYaw: car.visualYawRad
+                        )
+                    } else {
+                        isCollidingBody = true
+                    }
+                } else {
+                    isCollidingBody = false
+                }
+
+                // Always mark body-overlapping passes as unscorable even while invulnerable!
+                if isCollidingBody {
                     cars[i].crossedCollisionThreshold = true
                     if !cars[i].collidedWithPlayer && !playerInvulnerable && !cars[i].startedOverlapFromBehind {
                         cars[i].collidedWithPlayer = true
@@ -405,10 +433,11 @@ final class TrafficDirector {
                         cars[i].isWrecked = true
                         cars[i].isBraking = true
                         cars[i].blinkerDirection = 2
+                        cars[i].hitYawAngle = cars[i].visualYawRad
 
                         let latDiff = car.posX - playerX
                         let shoveDir: Float = (latDiff >= 0) ? 1.0 : -1.0
-                        let combinedW = playerHalfW + car.type.halfWidth
+                        let combinedW = playerHalfW + carHalfW
                         let overlapRatio = min(1.0, max(0.08, 1.0 - abs(latDiff) / max(combinedW, 0.1)))
                         let closing = max(relSpeed, 8.0)
                         let mass = car.type.mass
@@ -444,10 +473,10 @@ final class TrafficDirector {
                     cars[i].isCurrentlyOverlappingZ = false
                     cars[i].startedOverlapFromBehind = false
                 }
-                if !cars[i].passedPlayer && car.posZ > (playerHalfL + car.type.halfLength * 0.35) {
+                if !cars[i].passedPlayer && car.posZ > (playerHalfL + carHalfL * 0.35) {
                     cars[i].passedPlayer = true
-                    // Anti-shoulder-farming & exclude any pass that crossed the collision threshold!
-                    if !cars[i].collidedWithPlayer && !cars[i].crossedCollisionThreshold && cars[i].wasOverlappingZ && !playerOnShoulder {
+                    // Anti-shoulder-farming & exclude any pass that crossed the collision threshold or involved a wreck!
+                    if !cars[i].collidedWithPlayer && !cars[i].isWrecked && !cars[i].crossedCollisionThreshold && cars[i].wasOverlappingZ && !playerOnShoulder {
                         let minGap = max(0.0, cars[i].closestLatGapWhilePassing)
                         let pan: Float = Float(cars[i].passSide) * min(1.0, max(0.35, 1.0 - minGap * 0.18))
 
@@ -814,5 +843,49 @@ final class TrafficDirector {
         cars[i].targetLaneIndex = candidate
         cars[i].blinkerDirection = dir
         cars[i].laneChangeTimer = 1.45
+    }
+
+    // MARK: - Rotated 2D Vehicle Footprint & OBB SAT Overlap Helpers
+
+    private func rotatedHalfWidth(for car: TrafficCarState) -> Float {
+        let yaw = car.visualYawRad
+        if abs(yaw) < 0.001 { return car.type.halfWidth }
+        return car.type.halfWidth * abs(cos(yaw)) + car.type.halfLength * abs(sin(yaw))
+    }
+
+    private func rotatedHalfLength(for car: TrafficCarState) -> Float {
+        let yaw = car.visualYawRad
+        if abs(yaw) < 0.001 { return car.type.halfLength }
+        return car.type.halfWidth * abs(sin(yaw)) + car.type.halfLength * abs(cos(yaw))
+    }
+
+    /// Exact 2D Separating Axis Theorem overlap test between two yaw-rotated XZ rectangles.
+    private func obbOverlaps(
+        ax: Float, az: Float, ahw: Float, ahl: Float, aYaw: Float,
+        bx: Float, bz: Float, bhw: Float, bhl: Float, bYaw: Float
+    ) -> Bool {
+        let ca = cos(aYaw), sa = sin(aYaw)
+        let cb = cos(bYaw), sb = sin(bYaw)
+
+        // Local +X (right) and +Z (back) unit axes in XZ for SceneKit eulerAngles.y
+        let arx = ca,  arz = -sa
+        let abx = sa,  abz = ca
+        let brx = cb,  brz = -sb
+        let bbx = sb,  bbz = cb
+
+        let dx = bx - ax
+        let dz = bz - az
+
+        func overlapsOnAxis(_ ux: Float, _ uz: Float) -> Bool {
+            let dist = abs(dx * ux + dz * uz)
+            let rA = ahw * abs(arx * ux + arz * uz) + ahl * abs(abx * ux + abz * uz)
+            let rB = bhw * abs(brx * ux + brz * uz) + bhl * abs(bbx * ux + bbz * uz)
+            return dist < (rA + rB)
+        }
+
+        return overlapsOnAxis(arx, arz)
+            && overlapsOnAxis(abx, abz)
+            && overlapsOnAxis(brx, brz)
+            && overlapsOnAxis(bbx, bbz)
     }
 }
