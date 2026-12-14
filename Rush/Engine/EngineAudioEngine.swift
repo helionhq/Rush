@@ -435,9 +435,13 @@ final class EngineAudioEngine {
             }
             if downKick > 0.01 {
                 // Aggressive rev-matched downshift bark + burble pops
-                let baseF: Float = (snap.profile == .superchargedV8) ? 190.0 : 310.0
-                self.spawnPop(intensity: downKick * 1.10, duration: 0.072, delay: 0.014, centerFreq: baseF + self.randUnit() * 140.0)
-                self.spawnPop(intensity: downKick * 0.70, duration: 0.054, delay: 0.058, centerFreq: (baseF + 150.0) + self.randUnit() * 160.0)
+                if snap.profile == .superchargedV8 {
+                    self.spawnPop(intensity: downKick * 1.10, duration: 0.072, delay: 0.014, centerFreq: 190.0 + self.randUnit() * 140.0)
+                    self.spawnPop(intensity: downKick * 0.70, duration: 0.054, delay: 0.058, centerFreq: 340.0 + self.randUnit() * 160.0)
+                } else {
+                    self.spawnPop(intensity: downKick * 1.05, duration: 0.064, delay: 0.014, centerFreq: 310.0 + self.randUnit() * 160.0)
+                    self.spawnPop(intensity: downKick * 0.65, duration: 0.048, delay: 0.058, centerFreq: 460.0 + self.randUnit() * 180.0)
+                }
             }
             if overrun {
                 // Organic overrun exhaust crackle train (deeper rolling big-block burbles for Raptor!)
@@ -446,9 +450,9 @@ final class EngineAudioEngine {
                 var d: Float = 0.022
                 for _ in 0..<count {
                     let freq = isRaptor ? (145.0 + self.randUnit() * 280.0) : (240.0 + self.randUnit() * 520.0)
-                    let inten = (isRaptor ? 0.52 : 0.36) + self.randUnit() * 0.46
+                    let inten = isRaptor ? (0.52 + self.randUnit() * 0.46) : (0.36 + self.randUnit() * 0.48)
                     self.spawnPop(intensity: inten, duration: isRaptor ? 0.068 : 0.046, delay: d, centerFreq: freq)
-                    d += 0.046 + self.randUnit() * 0.095
+                    d += isRaptor ? (0.046 + self.randUnit() * 0.095) : (0.048 + self.randUnit() * 0.105)
                 }
             }
             if bov {
@@ -832,7 +836,7 @@ final class EngineAudioEngine {
                         self.pops[idx].bp1 += pf * (noise - self.pops[idx].bp1 - 0.26 * self.pops[idx].bp2)
                         self.pops[idx].bp2 += pf * self.pops[idx].bp1
                         let thump = sinf(self.pops[idx].age * 2.0 * Float.pi * popThumpHz) * expf(-t * (isRaptor ? 7.0 : 8.5))
-                        mono += (self.pops[idx].bp1 * 0.75 + thump * (isRaptor ? 0.72 : 0.58)) * env * popGain
+                        mono += (self.pops[idx].bp1 * (isRaptor ? 0.76 : 0.74) + thump * (isRaptor ? 0.72 : 0.58)) * env * popGain
                     }
                 }
 
